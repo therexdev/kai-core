@@ -110,6 +110,7 @@ class Worker {
     if (on) {
       this.stats.backoffs = (this.stats.backoffs || 0) + 1;
       this.stats.backoffSince = new Date().toISOString();
+      this._runtimeRecoveryAbort?.abort();
       this._pollAbort?.abort();
       this.onEvent({ type: "worker:backoff", reason: this.backoffReason });
     } else {
@@ -405,7 +406,10 @@ class Worker {
     this._workAbort = new AbortController();
     this._koinSession = crypto.randomBytes(16).toString("hex");
     this._koinSequence = 0;
-    this._networkPauseRelease = this.runtime.onNetworkWorkPause?.(() => this._koinPresence().catch(() => {}));
+    this._networkPauseRelease = this.runtime.onNetworkWorkPause?.(() => {
+      if (this.runtime.networkWorkPaused?.()) this._runtimeRecoveryAbort?.abort();
+      this._koinPresence().catch(() => {});
+    });
     this._koinPresence().catch(() => {});
     this._koinTimer = setInterval(() => this._koinPresence().catch(() => {}), 25000);
     this._koinTimer.unref?.();
@@ -519,8 +523,91 @@ class Worker {
     this._pollAbort?.abort();
     this.onEvent({ type: "worker:stopped" });
     await this._loop?.catch(() => {});
+    await this._runtimeRecovery?.catch(() => {});
     await this._registerGate?.catch(() => {});
     this._loop = null;
+  }
+
+  _startHeartbeat() {
+    const controller = new AbortController(), signal = AbortSignal.any([controller.signal, this._workAbort?.signal || new AbortController().signal]);
+    let pending = false;
+    const timer = setInterval(async () => {
+      if (!this.running || signal.aborted || pending) return;
+      pending = true;
+      try {
+        const token = this.token, requestSignal = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
+        const response = await fetch(`${this.schedulerUrl}/worker/heartbeat?token=${token}`, {
+          method: "POST", headers: { connection: "close" }, signal: requestSignal,
+        });
+        await response.body?.cancel();
+        // A late reply for an already replaced token must not rotate it again.
+        if (response.status === 401 && this.running && !requestSignal.aborted && token === this.token) await this._register(requestSignal);
+      } catch { /* unreachable — the next bounded heartbeat retries */ }
+      finally { pending = false; }
+    }, 25000);
+    timer.unref?.();
+    return () => { clearInterval(timer); controller.abort(); };
+  }
+
+  async _recoverRuntime() {
+    if (this._runtimeRecovery) return this._runtimeRecovery;
+    if (!this.running || !this.fundedOnly || !this.modelPins || this._executing || this._backoff || this.runtime.networkWorkPaused?.() ||
+        typeof this.runtime.acquireFor !== "function" || Date.now() < (this._runtimeRetryAt || 0)) return;
+    const idle = () => {
+      const status = this.runtime.status?.();
+      return status && !status.loading && !status.runtime?.running && !status.inference?.activeAlias && !(status.inference?.queued > 0) ? status : null;
+    };
+    const status = idle(); if (!status) return;
+    const model = [status.activeAlias, this.preferredModel, ...Object.keys(this.modelPins)].find(id => id && this._modelOffered(id));
+    if (!model) return;
+    const controller = this._runtimeRecoveryAbort = new AbortController(), generation = this._startGeneration, address = this.address;
+    const deadline = Date.now() + 120000, signal = AbortSignal.any([controller.signal, this._workAbort?.signal || new AbortController().signal, AbortSignal.timeout(120000)]);
+    const current = () => {
+      signal.throwIfAborted();
+      if (!this.running || this._startGeneration !== generation || this.address !== address || this._backoff || this.runtime.networkWorkPaused?.()) throw Error("Provider recovery stopped");
+      this._assertModelOffered({ model });
+    };
+    this._runtimeRetryAt = Date.now() + 60000;
+    this._runtimeRecovery = Promise.resolve().then(async () => {
+      let admission, hold, stopHeartbeat, aborted, accepting = true, diagnostic;
+      try {
+        current(); admission = await this.runtime.acquireNetworkWork?.(signal); current();
+        if (!idle()) return;
+        // Successful polls alone cannot heal an exited engine: qualified
+        // capacity receives no paid job until a fresh ready report arrives.
+        // Recover between polls so no assigned job is interrupted or resent.
+        this._executing = true; stopHeartbeat = this._startHeartbeat();
+        diagnostic = { model, code: "runtime_unavailable", at: Date.now() };
+        this._modelDiagnostics.set(model, diagnostic);
+        this.onEvent({ type: "worker:runtime-recovering", model });
+        const cancelled = new Promise((_, reject) => { aborted = () => reject(signal.reason); signal.addEventListener("abort", aborted, { once: true }); });
+        const acquiring = Promise.resolve().then(() => { current(); return this.runtime.acquireFor(model, { signal }); }).then(lease => {
+          if (!accepting || signal.aborted) { lease.release(); throw signal.reason || Error("Provider recovery stopped"); }
+          return lease;
+        });
+        hold = await Promise.race([acquiring, cancelled]); current();
+        const ready = this.runtime.status?.();
+        if (ready?.activeAlias !== model || ready.loading || !ready.runtime?.running) throw Error("Prepared model is not ready");
+        this.stats.runtimeRecoveries = (this.stats.runtimeRecoveries || 0) + 1;
+        if (this._modelDiagnostics.get(model) === diagnostic) this._modelDiagnostics.delete(model);
+        this.onEvent({ type: "worker:runtime-recovered", model });
+        // Network confirmation still comes from the service, never this load.
+        await this._koinPresence().catch(() => {});
+      } catch (error) {
+        if (this.running && generation === this._startGeneration && address === this.address && !this._backoff && !this.runtime.networkWorkPaused?.()) {
+          this._runtimeRetryAt = Date.now() + 60000;
+          this._modelDiagnostics.set(model, { model, code: ProviderDiagnostics.code("loading", error, deadline), at: Date.now() });
+          this.onEvent({ type: "worker:runtime-recovery-failed", model });
+        } else if (this._modelDiagnostics.get(model) === diagnostic) this._modelDiagnostics.delete(model);
+      } finally {
+        accepting = false; signal.removeEventListener("abort", aborted);
+        hold?.release(); stopHeartbeat?.(); admission?.release(); this._executing = false;
+      }
+    }).finally(() => {
+      if (this._runtimeRecoveryAbort === controller) this._runtimeRecoveryAbort = null;
+      this._runtimeRecovery = null;
+    });
+    return this._runtimeRecovery;
   }
 
   _modelOffered(model) {
@@ -618,6 +705,8 @@ class Worker {
       // it, and blocks this next poll until the local check has released it.
       let admission;
       try {
+        await this._recoverRuntime();
+        if (!this.running || this._backoff) continue;
         try { admission = await this.runtime.acquireNetworkWork?.(this._workAbort?.signal); }
         catch (error) { if (!this.running || this._workAbort?.signal.aborted) break; throw error; }
         if (!this.running || this._backoff) continue;
@@ -692,18 +781,7 @@ class Worker {
         // minutes, no polls happen meanwhile, and a silent worker used to
         // fall off the scheduler's live roster mid-job — consumers saw
         // "no providers" precisely when the provider was working hardest.
-        const beat = setInterval(async () => {
-          try {
-            const r = await fetch(`${this.schedulerUrl}/worker/heartbeat?token=${this.token}`, { method: "POST", headers: { connection: "close" } });
-            // Scheduler restarted mid-job and forgot us: re-register NOW so
-            // the machine stays on the roster while it finishes generating
-            // (field finding: a busy provider went invisible for the whole
-            // job after a deploy — its heartbeats were failing silently).
-            if (r.status === 401 && this.running) await this._register();
-          } catch {
-            /* unreachable — next beat retries */
-          }
-        }, 25000);
+        const stopHeartbeat = this._startHeartbeat();
         try {
           if (job.type === "koin-provider-prepare") { await this._prepareQualification(job, stage => { qualificationStage = stage; }); continue; }
           this.providerSigner?.assign(job);
@@ -810,7 +888,7 @@ class Worker {
           this.providerSigner?.release();
           this._executing = false;
           this._shadowAbort = null;
-          clearInterval(beat);
+          stopHeartbeat();
         }
       } finally { admission?.release(); }
     }
