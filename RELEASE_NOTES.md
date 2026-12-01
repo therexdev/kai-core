@@ -1,4 +1,14 @@
-# KAI Core Beta 0.7.42
+# KAI Core Beta 0.7.43
+
+Earn now automatically reloads a selected installed model if its local engine exits while the earning worker remains connected. Previously, successful scheduler polling could hide the stopped engine from automatic recovery, leaving the computer unavailable until earning was stopped and started again.
+
+Recovery runs between assigned jobs, keeps the existing device registration and qualification, and sends heartbeats while the model loads. The network must still accept a fresh signed readiness report before the model becomes available. Recovery has a bounded load deadline and retry delay. Stop earning, deliberate pauses and local diagnostic checks cancel recovery; active local inference and resident local models are preserved.
+
+This fixes a reproduced recovery gap. It does not establish what originally interrupted a particular computer. Existing wallets, credits, payment records, plugins and model files are retained.
+
+Update through **Settings → Application updates → Download update → Restart and install** on each computer. No server or plugin update is required.
+
+## Previous release: KAI Core Beta 0.7.42
 
 Credit purchases now show their current stage in **Buy credits** and **Credits and Usage**, with elapsed time, the last update, and the transaction ID when available. Approval, sending, confirmation, adding credits, and cancellation have separate status messages.
 

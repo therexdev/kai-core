@@ -679,6 +679,37 @@ test("delegated worker recovers from failed polls, lost registration and wake wi
   const token = worker.token; await worker.nudge(); assert.equal(worker.token, token, "wake after Stop cannot restart earning");
 });
 
+test("delegated worker recovers an exited engine with healthy polls and unchanged qualification", options, async t => {
+  const f = await fixture(t, { multiModel: true }), signal = AbortSignal.timeout(45000);
+  await f.providerDevice.authorize(f.window, {}, signal);
+  const context = await f.providerDevice.context(signal), signatures = f.providerWallet.hashes(); f.providerWallet.lock();
+  const running = await f.startWorker(context, { selectedModels: ["koinos-smart"] }), worker = running.worker;
+  const until = async (check, message) => {
+    const end = Date.now() + 12000;
+    while (!check() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(check(), message);
+  };
+  const available = () => f.networkOverview().models.find(model => model.id === "koinos-smart").available;
+  await until(available, "the real service first qualifies this device and model");
+  const token = worker.token, qualification = JSON.stringify(f.runtime.qualifier.records()), inferenceCalls = f.inferenceCalls();
+  let alive = false, finishLoad;
+  const status = running.runtime.status, acquire = running.runtime.acquireFor;
+  const loading = new Promise(resolve => { finishLoad = resolve; });
+  running.runtime.status = () => ({ ...status(), runtime: { kind: "llamacpp", running: alive } });
+  running.runtime.acquireFor = async (...args) => { await loading; const hold = await acquire(...args); alive = true; return hold; };
+  // Move past the service's ten-second presence rate limit without making
+  // the provider proof or existing qualification expire.
+  f.advance(11000); await worker._koinPresence();
+  assert.equal(available(), false, "a live poll does not make an exited model ready");
+  await until(() => running.events.some(event => event.type === "worker:runtime-recovering"), "the idle loop starts recovery without toggling Earn");
+  f.advance(11000); finishLoad();
+  await until(available, "a fresh signed report restores real network readiness");
+  assert.equal(worker.stats.runtimeRecoveries, 1); assert.equal(worker.token, token);
+  assert.equal(JSON.stringify(f.runtime.qualifier.records()), qualification, "model recovery does not fabricate or rerun qualification");
+  assert.equal(f.inferenceCalls(), inferenceCalls, "recovery does not submit paid inference");
+  assert.equal(f.providerWallet.hashes(), signatures, "the reward wallet stays locked throughout recovery");
+});
+
 test("locked-wallet Worker qualifies shared models, serves either on demand and counts only loaded reward capacity", { ...options, timeout: 180000 }, async t => {
   const f = await fixture(t, { multiModel: true }), signal = AbortSignal.timeout(165000);
   await f.service.connectWallet(f.window, {}, signal);
