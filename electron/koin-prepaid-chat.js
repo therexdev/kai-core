@@ -131,7 +131,7 @@ class PrepaidChat extends ChatFlow {
       return last;
     }
     let size = 0; const parts = [];
-    for await (const part of responseParts(response, action, body, signal)) { signal.throwIfAborted(); size += part.length; if (size > 1600000) throw Error("Credit response too large"); parts.push(part); }
+    for await (const part of responseParts(response, action, body, signal)) { signal.throwIfAborted(); size += part.length; if (size > (action === "image-generation" ? 8*1024*1024 : 1600000)) throw Error("Credit response too large"); parts.push(part); }
     const value = responseJson(Buffer.concat(parts).toString("utf8"), response, action), wire = protocol(this.target);
     this.access.authorize(this.config.schedulerUrl, signal);
     if (value.product !== this.product || value.mode !== wire.mode || value.paymentsEnabled !== wire.paymentsEnabled || value.owner && value.owner !== this.config.owner) throw Error("Credit account identity changed");

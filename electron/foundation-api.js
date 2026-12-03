@@ -87,6 +87,7 @@ function createFoundationApi(ctx, record) {
   }
   async function authorize(action,input,extraSignal) {
     requireGrant("wallet.authorize");
+    if(action === "inference-request") {requireGrant("inference.network");paymentCaller("inference.network",extraSignal);}
     return ctx.payments().runForPlugin(action,input,paymentCaller("wallet.authorize",extraSignal,["credit-status","chat-info","chat-estimate","chat-ack"].includes(action),["chat-completion","chat-recover"].includes(action) ? INFERENCE_TIMEOUT_MS : 180000));
   }
   async function complete(input, options = {}, extraSignal) {

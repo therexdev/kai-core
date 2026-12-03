@@ -278,9 +278,19 @@ class CreditService {
         c = await this.context(signal);
         result = await c.flow.status(signal);
       }
-      return c.auth?.deviceFree ? { ...result, accessKind: "device-free", paidAccessLocked: Boolean(this.account.wallet?.address || this.account.file && fs.existsSync(this.account.file)) } : result;
+      return c.auth?.deviceFree ? { ...result, freeOnlySession:true, accessKind: "device-free", paidAccessLocked: Boolean(this.account.wallet?.address || this.account.file && fs.existsSync(this.account.file)) } : {...result,freeOnlySession:c.auth?.sessionOnly===true};
     }
     if (action === "network-overview") return c.flow.network(signal);
+    // Generic authenticated inference transport. Plugins own modality UI,
+    // schemas and assets; Core keeps credentials and financial scopes private.
+    if(action === "inference-request") {
+      if(!input || Object.keys(input).some(k=>!["operation","request","maximumAtoms"].includes(k)) || !["image-models","image-generation"].includes(input.operation))throw Error("Unsupported inference operation");
+      if(input.operation==="image-models")return c.flow.call("image-models",{},signal);
+      if(!input.request || Object.keys(input.request).some(k=>!["model","prompt","size","n","num_inference_steps","response_format","requestId","freeOnly"].includes(k)) || typeof input.maximumAtoms!=="string" || !/^[1-9][0-9]{0,19}$/.test(input.maximumAtoms) || BigInt(input.maximumAtoms)>BigInt(c.config.limits.perJob))throw Error("Inference request exceeds the approved credit ceiling");
+      P.digest(input.request.requestId);
+      const requestId=P.hash(JSON.stringify(["scoped-credit-inference-v1",path.basename(this.dataDir),c.auth.accountId,input.request.requestId]));
+      return c.flow.call("image-generation",{...input.request,requestId,maxCharge:input.maximumAtoms,freeOnly:c.auth.sessionOnly===true || input.request.freeOnly===true},signal);
+    }
     if (action === "chat-estimate") return c.flow.estimate(input, signal);
     if (action === "chat-recover") {
       const saved = c.recoverable.at(-1); if (!saved) return { state: "none" };

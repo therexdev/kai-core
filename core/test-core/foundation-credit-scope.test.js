@@ -25,6 +25,8 @@ function fixture(t, powerMonitor) {
       estimate: async input => ({ unit: "USD-1e-8", model: input.model.replace(/^koinos-network:/, ""), maxCharge: "100", maxFree: "100", maxPaid: "0", allowed: true }),
       models: async () => ({ models: [{ model: "network-test", available: true, maxOutput: 512 }] }),
       async call(action, value) {
+        if(action === "image-generation")return {request:value};
+        if(action === "image-models")return {models:[]};
         if (action === "run-open") return { run: { id: value.runId, model: value.model, maxTotal: value.maxTotal, freeOnly: value.freeOnly } };
         return { run: { id: value.runId, status: "open" } };
       },
@@ -50,6 +52,17 @@ function fixture(t, powerMonitor) {
   t.after(async () => { await registration.dispose(); fs.rmSync(dataDir, { recursive: true, force: true }); });
   return { dataDir, scopes, plugin, caller, core, registration, setAccount: id => accountId = id, setPrivacy: mode => privacy = mode, onChat: fn => onChat = fn };
 }
+
+test("generic inference requests keep publisher scopes, ceilings and foreground authority",async t=>{
+  const f=fixture(t),one=f.caller("community.images","1".repeat(64)),two=f.caller("community.other","2".repeat(64));
+  const input={operation:"image-generation",maximumAtoms:"1750000",request:{requestId:"a".repeat(64),model:"image-fixture",prompt:"hello"}};
+  const a=await f.registration.runForPlugin("inference-request",input,one),b=await f.registration.runForPlugin("inference-request",input,two);
+  assert.notEqual(a.request.requestId,b.request.requestId);assert.equal(a.request.maxCharge,"1750000");
+  const again=await f.registration.runForPlugin("inference-request",input,one);assert.equal(a.request.requestId,again.request.requestId);
+  await assert.rejects(f.registration.runForPlugin("inference-request",{...input,maximumAtoms:"100000001"},one),/ceiling/);
+  one.isVisible=()=>false;await assert.rejects(f.registration.runForPlugin("inference-request",input,one),/Return|visible/);
+  one.isVisible=()=>true;f.setPrivacy("local-only");await assert.rejects(f.registration.runForPlugin("inference-request",input,one),/Local-Only/);
+});
 
 test("plugin removal deletes only its credit history and consent and reinstall starts fresh", async t => {
   const f = fixture(t), owner = f.caller("community.writer", "1".repeat(64)), other = f.caller("community.other", "2".repeat(64));

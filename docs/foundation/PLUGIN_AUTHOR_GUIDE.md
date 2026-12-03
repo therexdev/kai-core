@@ -218,7 +218,21 @@ Completed credit replies that consume the full verified output allowance report 
 
 Workflow grants stay in memory and expire with their run or plugin lifetime. Always grants persist per plugin ID, signing publisher, credit account, deployment and access kind; token refresh does not revoke them. Core Settings → Access owns revocation, including cancellation of active SDK calls and invalidation of queued reviews. These grants only cover credit completions, never purchases, wallet transfers or remote job authority. Plugins may navigate to this page with `api.desktop.openCore("settings", "access")`.
 
-The supported `wallet.authorize` actions are `credit-status`, `chat-info`, `chat-estimate`, `chat-completion`, `chat-ack`, `chat-recover`, `stop`, `run-open`, `run-chat`, `run-list`, `run-status` and `run-stop`. Preserve each service response and error rather than substituting a successful placeholder. `authorize` is not an arbitrary transaction signer, token-transfer API or key-export API. Opening a plugin UI does not authorize payment.
+The supported `wallet.authorize` actions are `credit-status`, `chat-info`, `chat-estimate`, `chat-completion`, `chat-ack`, `chat-recover`, `stop`, `run-open`, `run-chat`, `run-list`, `run-status`, `run-stop` and `inference-request`. Preserve each service response and error rather than substituting a successful placeholder. `authorize` is not an arbitrary transaction signer, token-transfer API or key-export API. Opening a plugin UI does not authorize payment.
+
+`inference-request` is generic authenticated credit transport for additional inference modalities. Both `wallet.authorize` and `inference.network` are required, and the originating plugin must be visible. Local-Only blocks it. Plugins own prompt controls, price presentation, saved intents and output assets; Core never returns the account credential. All publishers use the same interface:
+
+```js
+const catalog = await api.wallet.authorize("inference-request", { operation: "image-models" });
+// Save this intent in the plugin's protected storage before dispatch. Recovery
+// must reuse its exact requestId and prompt, including after a lost response.
+const result = await api.wallet.authorize("inference-request", {
+  operation: "image-generation", maximumAtoms: "1750000",
+  request: { requestId: saved64HexIntent, model: "akash-flux2-klein-4b", prompt: savedPrompt }
+});
+```
+
+`maximumAtoms` is a total USD-atom ceiling (1 USD = 100,000,000 atoms), bounded by the account's per-job policy. Core namespaces the saved ID by the initiating publisher and account. The service reserves free allowance first, then membership and purchased credits, and commits one charge before returning the image. Free-only sessions remain free-only. This operation never retries generation automatically and has no authority to transfer KOIN. The plugin should expose recovery of a saved intent and validate the returned raster before rendering it.
 
 A workflow may group explicitly reviewed network work using the credit service's run actions. Keep the run identifier and lifecycle scoped to that plugin, respect returned budgets, stop the run on cancellation, and never treat a local inference grant as network spending authority.
 

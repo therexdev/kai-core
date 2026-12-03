@@ -15,7 +15,7 @@ const crypto = require("crypto");
 const PUBLIC_CREDIT_ACTIONS = new Set([
   "wallet-info", "wallet-connect", "purchase-connect", "purchase-recover-connection", "purchase-info", "purchase-capabilities", "model-pricing",
   "purchase-estimate", "purchase-preview", "purchase-approve", "credit-purchase-retry", "purchase-stop",
-  "chat-info", "credit-status", "chat-estimate", "chat-completion", "chat-recover", "chat-ack",
+  "chat-info", "credit-status", "chat-estimate", "chat-completion", "chat-recover", "chat-ack", "inference-request",
   "run-open", "run-chat", "run-list", "run-status", "run-stop", "stop",
   "provider-public-info", "provider-public-status", "provider-public-earnings", "provider-public-stop",
   "provider-public-start", "provider-public-download", "provider-public-model", "provider-public-models",
@@ -229,13 +229,13 @@ function registerTestPaymentIPC({ ipcMain, dialog, core, getMainWindow, origin, 
     // Account activation is independent of historical wallet manifests. Do not
     // migrate, rewrite, or consume old custody balances to activate USD credits.
     if (callerCreditService.service.state === "ready") {
-      if (["chat-estimate", "chat-completion", "chat-recover", "run-open", "run-chat"].includes(action) &&
+      if (["chat-estimate", "chat-completion", "chat-recover", "run-open", "run-chat", "inference-request"].includes(action) &&
           (core.gateway.network.status?.().privacyMode === "local-only" || core.settings?.get?.("network.privacyMode") === "local-only"))
         throw Error("Local-Only is on. Choose Network to use network credits.");
       if (action === "chat-info") return callerCreditService.info(AbortSignal.timeout(10000));
       if (["run-list", "run-status", "run-stop"].includes(action)) return callerCreditService.run(action, input, AbortSignal.timeout(10000));
       if (["credit-status", "chat-estimate"].includes(action)) return callerCreditService.run(action, input, AbortSignal.timeout(10000));
-      if (["chat-completion", "chat-recover", "chat-ack", "run-open", "run-chat"].includes(action)) {
+      if (["chat-completion", "chat-recover", "chat-ack", "run-open", "run-chat", "inference-request"].includes(action)) {
         if (disposed || creditBusy) throw Error("Finish or stop the current chat first");
         const continuation = pluginCaller && (["run-chat", "chat-ack"].includes(action) || action === "chat-completion" && creditAccess.valid(pluginCaller.creditLease));
         if (!continuation && (!window.isVisible() || window.isMinimized() || pluginCaller?.isVisible && !pluginCaller.isVisible())) throw Error("Return to this app to start a network chat or credit run");
@@ -529,7 +529,7 @@ function registerTestPaymentIPC({ ipcMain, dialog, core, getMainWindow, origin, 
     const entry = window && !window.isDestroyed() && webContents && !webContents.isDestroyed?.() ? webContents.mainFrame.url : "";
     const native = nativeCreditCallers.get(nativeCreditCaller);
     const background = !webContents && native && !native.signal.aborted && native.pluginId === pluginId && native.fingerprint === fingerprint && native.entry === expectedEntry && ["credit-status", "chat-info", "chat-estimate", "chat-completion", "chat-ack"].includes(action);
-    const allowed = new Set(["credit-status", "chat-info", "chat-estimate", "chat-completion", "chat-ack", "chat-recover", "stop", "run-open", "run-chat", "run-list", "run-status", "run-stop"]);
+    const allowed = new Set(["inference-request", "credit-status", "chat-info", "chat-estimate", "chat-completion", "chat-ack", "chat-recover", "stop", "run-open", "run-chat", "run-list", "run-status", "run-stop"]);
     if (disposed || !window || window.isDestroyed() || !require("../core/lib/plugins/package").safeId(pluginId) || !/^[a-f0-9]{64}$/.test(fingerprint || "") || !expectedEntry?.startsWith(`kai-plugin://${pluginId}/`) || !background && entry !== expectedEntry || !allowed.has(action)) throw Error("Plugin payment action denied");
     signal?.throwIfAborted();
     return background ? { sender: null, senderFrame: null, backgroundNative: true } : { sender: webContents, senderFrame: webContents.mainFrame };

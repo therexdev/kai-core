@@ -107,7 +107,14 @@ export interface NetworkFetchOptions {
 }
 export type CreditAction =
   | "credit-status" | "chat-info" | "chat-estimate" | "chat-completion" | "chat-ack"
-  | "chat-recover" | "stop" | "run-open" | "run-chat" | "run-list" | "run-status" | "run-stop";
+  | "chat-recover" | "stop" | "run-open" | "run-chat" | "run-list" | "run-status" | "run-stop" | "inference-request";
+
+/** Authenticated, publisher-scoped transport; the plugin owns the feature UI. */
+export interface CreditInferenceRequest {
+  operation: "image-models" | "image-generation";
+  maximumAtoms?: string;
+  request?: { requestId: string; model: string; prompt: string; freeOnly?: boolean; size?: string; n?: number; num_inference_steps?: number; response_format?: "b64_json" };
+}
 
 export interface FoundationApi {
   readonly version: 1;
@@ -166,6 +173,7 @@ export interface FoundationApi {
   readonly wallet: {
     summary(): Promise<Record<string, unknown>>;
     /** Reviewed shared credit operations; not arbitrary signing or key export. */
+    authorize(action: "inference-request", input: CreditInferenceRequest, signal?: AbortSignal): Promise<unknown>;
     authorize(action: CreditAction, input?: JSONValue, signal?: AbortSignal): Promise<unknown>;
   };
   readonly services: {

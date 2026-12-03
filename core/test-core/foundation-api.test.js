@@ -67,6 +67,14 @@ test("network inference requires spending capability and carries plugin identity
   const f=fixture(t);await f.api.models.chat({model:"koinos-network:test",messages:[]});const call=f.calls.find(c=>c[0]==="payment");assert.equal(call[3].pluginId,"community.test");assert.equal(call[3].fingerprint,"a".repeat(64));
   const denied=fixture(t,{permissions:["inference.network"]});await assert.rejects(denied.api.models.chat({model:"koinos-network:test",messages:[]}),/wallet.authorize/);
 });
+test("additional inference modalities require network permission from the initiating plugin",async t=>{
+  const f=fixture(t),origin={id:f.record.manifest.id,name:"Initiator",fingerprint:f.record.fingerprint,permissions:["wallet.authorize"],webContents:f.wc,frame:f.wc.mainFrame,entry:f.wc.mainFrame.url,signal:new AbortController().signal};
+  f.record.invocation=()=>origin;
+  await assert.rejects(f.api.wallet.authorize("inference-request",{operation:"image-models"}),/Initiating plugin requires inference.network/);
+  assert.equal(f.calls.filter(c=>c[0]==="payment").length,0);
+  origin.permissions.push("inference.network");await f.api.wallet.authorize("inference-request",{operation:"image-models"});
+  assert.equal(f.calls.filter(c=>c[0]==="payment").length,1);
+});
 test("plugins can optionally request context through the shared SDK and read verified response metadata", async t => {
   const first = fixture(t, { permissions: ["inference.local"] });
   const second = fixture(t, { id: "community.other", permissions: ["inference.local"] });
