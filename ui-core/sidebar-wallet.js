@@ -62,7 +62,7 @@
         finally { clearTimer(deadline); }
         if (!current() || state.privacy === "local-only" || state.balance.network !== "mainnet") { if (current()) { state.price = null; paint(); } return; }
         try {
-          const result = await Promise.race([price(), new Promise((_, reject) => { deadline = setTimer(() => reject(Error("KOIN price unavailable")), 16000); })]);
+          const result = await Promise.race([price(), new Promise((_, reject) => { deadline = setTimer(() => reject(Error("KOIN price unavailable")), 27000); })]);
           if (!current()) return;
           const estimate = result?.estimate, value = estimate?.priceDetails?.usdPerKoin;
           if (!atoms(value) || !Number.isSafeInteger(estimate.observedAt) || estimate.observedAt > now() + 5000 || now() - estimate.observedAt >= 1800000 ||

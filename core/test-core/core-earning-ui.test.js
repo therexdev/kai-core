@@ -59,6 +59,28 @@ test("an online status without expiring evidence cannot claim readiness", () => 
   const view = providerPresentation(state, start); assert.equal(view.ready, 0); assert.notEqual(view.status.label, "ONLINE");
 });
 
+for (const [reason, label] of Object.entries({ "qualification-failed": "NETWORK CHECK FAILED", "qualification-expired": "RENEWAL REQUIRED",
+  "review-required": "REVIEW REQUIRED", "update-required": "UPDATE REQUIRED", "model-required": "MODEL REQUIRED", "network-paused": "NETWORK RECONNECTING", offline: "OFFLINE" })) {
+  test(`fresh ${reason} explains why earning is waiting`, () => {
+    const row = { model: "small", state: reason, label, detail: `Reported reason: ${reason}`, validUntil: start + 15000 };
+    const state = { info: info({ enabled: true, running: true }), status: { ...row, models: [row] }, stale: false, busy: false };
+    const view = providerPresentation(state, start);
+    assert.equal(view.status.label, label); assert.equal(view.status.detail, row.detail); assert.equal(view.ready, 0);
+    assert.equal(providerPresentation(state, start + 15000).status.label, "CONNECTION UNCONFIRMED");
+    state.info.selection = { mode: "selected", models: ["large"] };
+    assert.equal(providerPresentation(state, start).status.label, "WAITING FOR NETWORK", "unselected models cannot supply the displayed reason");
+  });
+}
+
+test("a ready model or an active check takes priority over another model's failure", () => {
+  const failed = { model: "large", state: "qualification-failed", label: "NETWORK CHECK FAILED", validUntil: start + 15000 };
+  const state = { info: info({ enabled: true, running: true }), status: online(), stale: false, busy: false };
+  state.status.models.unshift(failed);
+  assert.equal(providerPresentation(state, start).status.label, "ONLINE");
+  state.status.models[1] = { model: "small", state: "qualifying", label: "CHECKING MODEL", validUntil: start + 15000 };
+  assert.equal(providerPresentation(state, start).status.label, "CHECKING MODEL");
+});
+
 test("slow setup checks do not delay fresh status or introduce an offline gap", async () => {
   const f = fixture(info({ enabled: true, running: true })); await f.enter();
   let release, current = start;

@@ -31,6 +31,12 @@ test("locked-wallet sidebar reads only liquid KOIN and a display price", async (
   assert.equal(f.view().koin, "3,732.8058"); assert.equal(f.view().usd, "$116.65");
   assert.equal(f.view().exact, "3732.80583588 KOIN"); f.controller.close();
 });
+test("a paced price read can finish after twenty seconds without being discarded", async () => {
+  const f = fixture(); let finish;
+  f.setPrice(() => new Promise(resolve => { finish = resolve; })); await f.enter();
+  await f.advance(20000); finish(quote()); await flush();
+  assert.equal(f.view().usd, "$116.65"); assert.deepEqual(f.calls, ["wallet.summary", "price"]); f.controller.close();
+});
 test("Local-Only and testnet never fetch or display a mainnet USD estimate", async () => {
   const f = fixture(); await f.enter("local-only"); assert.deepEqual(f.calls, ["wallet.summary"]); assert.equal(f.view().usd, "—");
   f.controller.close();
