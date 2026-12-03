@@ -50,7 +50,7 @@ var KaiLocale = globalThis.KaiI18n || (typeof require === "function" ? require("
     else if (state.error || state.stale) status = { state: "stale", label: "CONNECTION UNCONFIRMED", detail: state.error || "Waiting for a fresh network confirmation." };
     else if (!info) status = { state: "checking", label: "CHECKING SETUP", detail: "Checking wallet, device authorization and installed models." };
     else if (!info.running) status = { state: "offline", label: on ? "RECONNECTING" : info.state === "ready" ? "OFFLINE" : "SETUP REQUIRED", detail: on || info.state !== "ready" ? message(info.blocked || info.detail) : "Ready to share. Start earning prepares the models and connects automatically." };
-    else if (validSelection(info.selection)) status = rows.find(row => row.state === "online") || rows.find(row => ["qualifying", "preparing", "connecting"].includes(row.state)) ||
+    else if (validSelection(info.selection)) status = rows.find(row => row.state === "online") || rows.find(row => ["qualifying", "preparing", "connecting"].includes(row.state)) || rows[0] ||
       (state.status?.state === "paused" ? state.status : !rows.length && [state.status?.validUntil, ...(state.status?.models || []).map(row => row.validUntil)].some(time => Number.isSafeInteger(time) && time <= now)
         ? { state: "stale", label: "CONNECTION UNCONFIRMED", detail: "Waiting for a fresh network confirmation." }
         : { state: "checking", label: "WAITING FOR NETWORK", detail: "Sharing is on. None of your selected models is confirmed ready for paid work yet." });
@@ -318,8 +318,8 @@ var KaiLocale = globalThis.KaiI18n || (typeof require === "function" ? require("
         else if (!info.running || state.stale) { label = "Checking connection"; status = "checking"; }
         else if (!offered.has(model.id)) { label = "Waiting to be offered"; status = "checking"; }
         else if (row?.state === "online") { label = "Available for paid work"; status = "online"; }
-        else if (["review-required", "update-required", "qualification-failed"].includes(row?.state)) { label = ({ "review-required": "Network approval needed", "update-required": "App update needed", "qualification-failed": "Network check not passed" })[row.state]; detail = row.qualification ? qualificationDetail(row.qualification) : row.detail || ""; status = "blocked"; }
-        else { label = row?.state === "preparing" || row?.qualification?.phase === "preparing" ? "Preparing model" : row?.state === "qualifying" ? "Checking model" : "Waiting for network qualification"; detail = qualificationDetail(row?.qualification); status = "checking"; }
+        else if (["review-required", "update-required", "qualification-failed", "qualification-expired", "model-required"].includes(row?.state)) { label = ({ "review-required": "Network approval needed", "update-required": "App update needed", "qualification-failed": "Network check not passed", "qualification-expired": "Renewal required", "model-required": "Model required" })[row.state]; detail = row.qualification ? qualificationDetail(row.qualification) : row.detail || ""; status = "blocked"; }
+        else { label = row?.state === "preparing" || row?.qualification?.phase === "preparing" ? "Preparing model" : row?.state === "qualifying" ? "Checking model" : row?.label || "Waiting for network qualification"; detail = qualificationDetail(row?.qualification) || row?.detail || ""; status = "checking"; }
         let node = existing.get(model.id);
         if (!node) {
           node = document.createElement("div"); node.className = "product-provider-model-row"; node.dataset.sharedModel = model.id;

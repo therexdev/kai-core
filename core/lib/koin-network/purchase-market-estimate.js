@@ -8,6 +8,7 @@ const CHAIN = "EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==", TOKEN = "19GYj
 const VIEW = "0x7ffe42c4a5deea5b0fec41c94c136cf115597227", MANAGER = "0x000000000004444c5dc75cb358380d2e3de08a90";
 const FEED = "0x3e7d1eab13ad0104d2750b8863b489d65364e32d", HASH = /^0x[0-9a-f]{64}$/;
 const MAX_PRICE_AGE_MS = 1800000, MAX_USDT_AGE_MS = 86400000, CACHE_MS = 30000, VALID_MS = 60000;
+const RPC_BATCH_SIZE = 3, RPC_INTERVAL_MS = 1200;
 function supports(config) { return config?.pricingPolicyHash === PIN && config?.deployment?.chainId === CHAIN && config?.deployment?.token === TOKEN; }
 function quantity(value) {
   if (typeof value !== "string" || !/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(value)) throw Error("Invalid Ethereum quantity");
@@ -37,21 +38,58 @@ function validate(anchor, values, now) {
     anchorHash: anchor.hash, referenceKind: "market-estimate", windowSeconds: 0, source: "uniswap-v4:vKOIN/USDT" };
 }
 class PurchaseMarketEstimate {
-  constructor({ fetchImpl = fetch, clock = Date.now } = {}) { this.fetch = fetchImpl; this.clock = clock; this.nextId = 0; this.cache = null; this.pending = null; }
+  constructor({ fetchImpl = fetch, clock = Date.now, wait = (ms, signal) => require("node:timers/promises").setTimeout(ms, undefined, { signal }) } = {}) {
+    this.fetch = fetchImpl; this.clock = clock; this.wait = wait; this.nextRequestAt = new Map(); this.nextId = 0; this.cache = null; this.pending = null;
+  }
   async rpc(url, method, params, signal) {
-    if (!RPCS.includes(url) || !["eth_chainId", "eth_getBlockByNumber", "eth_call"].includes(method)) throw Error("Read-only pinned market request required");
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)]), id = ++this.nextId;
-    const response = await this.fetch(url, { method: "POST", redirect: "error", signal: deadline, headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
-    if (!response.ok) throw Error("Market price connection unavailable");
-    const chunks = []; let size = 0;
-    for await (const chunk of response.body) { deadline.throwIfAborted(); size += chunk.length; if (size > 2097152) throw Error("Market response exceeds bounds"); chunks.push(chunk); }
-    const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    if (result.jsonrpc !== "2.0" || result.id !== id || result.error || !Object.hasOwn(result, "result")) throw Error("Market response could not be verified");
-    return result.result;
+    return (await this.rpcBatch(url, [[method, params]], signal))[0];
+  }
+  async rpcBatch(url, calls, signal) {
+    if (!RPCS.includes(url) || !Array.isArray(calls) || !calls.length || calls.length > RPC_BATCH_SIZE ||
+        calls.some(([method]) => !["eth_chainId", "eth_getBlockByNumber", "eth_call"].includes(method))) throw Error("Read-only pinned market request required");
+    const requests = calls.map(([method, params]) => ({ jsonrpc: "2.0", id: ++this.nextId, method, params }));
+    // Public RPC plans cap both batch size and request bursts. Small paced
+    // batches retain both independent observations without flooding either RPC.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      signal.throwIfAborted();
+      const delay = Math.max(0, (this.nextRequestAt.get(url) || 0) - this.clock());
+      if (delay) await this.wait(delay, signal);
+      signal.throwIfAborted();
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+      let response;
+      try { response = await this.fetch(url, { method: "POST", redirect: "error", signal: deadline, headers: { "content-type": "application/json" }, body: JSON.stringify(requests) }); }
+      catch (error) {
+        signal.throwIfAborted();
+        if (attempt === 0 && (error instanceof TypeError || ["AbortError", "TimeoutError"].includes(error?.name))) {
+          this.nextRequestAt.set(url, this.clock() + RPC_INTERVAL_MS); continue;
+        }
+        throw error;
+      }
+      this.nextRequestAt.set(url, this.clock() + RPC_INTERVAL_MS);
+      if ([429, 502, 503, 504].includes(response.status) && attempt === 0) {
+        const retryAfter = Number(response.headers.get("retry-after") || 0);
+        if (Number.isFinite(retryAfter) && retryAfter >= 0 && retryAfter <= 2) {
+          await response.body?.cancel();
+          this.nextRequestAt.set(url, this.clock() + Math.max(RPC_INTERVAL_MS, retryAfter * 1000)); continue;
+        }
+      }
+      if (!response.ok) { await response.body?.cancel(); throw Error("Market price connection unavailable"); }
+      const chunks = []; let size = 0;
+      for await (const chunk of response.body) { deadline.throwIfAborted(); size += chunk.length; if (size > 2097152) throw Error("Market response exceeds bounds"); chunks.push(chunk); }
+      const results = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      if (!Array.isArray(results) || results.length !== requests.length || new Set(results.map(r => r?.id)).size !== requests.length ||
+          results.some(r => r?.jsonrpc !== "2.0" || !requests.some(q => q.id === r.id) || r.error || !Object.hasOwn(r, "result"))) throw Error("Market response could not be verified");
+      return requests.map(q => results.find(r => r.id === q.id).result);
+    }
+  }
+  async rpcCalls(url, calls, signal) {
+    const results = [];
+    for (let i = 0; i < calls.length; i += RPC_BATCH_SIZE) results.push(...await this.rpcBatch(url, calls.slice(i, i + RPC_BATCH_SIZE), signal));
+    return results;
   }
   async observe(signal) {
     const heads = await Promise.all(RPCS.map(async url => {
-      const [chain, head] = await Promise.all([this.rpc(url, "eth_chainId", [], signal), this.rpc(url, "eth_getBlockByNumber", ["finalized", false], signal)]);
+      const [chain, head] = await this.rpcBatch(url, [["eth_chainId", []], ["eth_getBlockByNumber", ["finalized", false]]], signal);
       if (chain !== "0x1") throw Error("Ethereum mainnet required for the market estimate"); return block(head);
     }));
     const height = Math.min(...heads.map(h => h.number));
@@ -61,7 +99,7 @@ class PurchaseMarketEstimate {
     if (anchor.timestamp * 1000 > this.clock() || this.clock() - anchor.timestamp * 1000 >= MAX_PRICE_AGE_MS) throw Error("Market observation is stale");
     const calls = [[VIEW, "0xdc4c90d3"], [MARKET.wrappedToken, "0x313ce567"], [MARKET.quoteToken, "0x313ce567"],
       [VIEW, "0xc815641c" + MARKET.poolId.slice(2)], [VIEW, "0xfa6793d5" + MARKET.poolId.slice(2)], [FEED, "0x313ce567"], [FEED, "0xfeaf968c"]];
-    const observations = await Promise.all(RPCS.map(url => Promise.all(calls.map(([to, data]) => this.rpc(url, "eth_call", [{ to, data }, { blockHash: anchor.hash, requireCanonical: true }], signal)))));
+    const observations = await Promise.all(RPCS.map(url => this.rpcCalls(url, calls.map(([to, data]) => ["eth_call", [{ to, data }, { blockHash: anchor.hash, requireCanonical: true }]]), signal)));
     if (JSON.stringify(observations[0]) !== JSON.stringify(observations[1])) throw Error("Independent market price observations disagree");
     const canonical = await Promise.all(RPCS.map(url => this.rpc(url, "eth_getBlockByNumber", ["0x" + height.toString(16), false], signal).then(block)));
     if (canonical.some(b => JSON.stringify(b) !== JSON.stringify(anchor))) throw Error("Market observation changed during the check");
@@ -72,10 +110,10 @@ class PurchaseMarketEstimate {
     if (this.cache && now >= this.cache.loadedAt && now < this.cache.refreshAt && now < this.cache.value.expiresAt) return structuredClone(this.cache.value);
     if (!this.pending) {
       const pending = { abort: new AbortController(), waiters: 0, done: false, promise: null };
-      const combined = AbortSignal.any([pending.abort.signal, AbortSignal.timeout(12000)]);
+      const combined = AbortSignal.any([pending.abort.signal, AbortSignal.timeout(25000)]);
       pending.promise = Promise.resolve().then(() => this.observe(combined)).then(value => {
         combined.throwIfAborted(); this.cache = { value, loadedAt: this.clock(), refreshAt: this.clock() + CACHE_MS }; return value;
-      }).finally(() => { pending.done = true; if (this.pending === pending) this.pending = null; });
+      }).finally(() => { pending.done = true; pending.abort.abort(); if (this.pending === pending) this.pending = null; });
       this.pending = pending;
     }
     const pending = this.pending; pending.waiters++; let abort;

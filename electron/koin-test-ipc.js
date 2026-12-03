@@ -250,7 +250,7 @@ function registerTestPaymentIPC({ ipcMain, dialog, core, getMainWindow, origin, 
     }
     if (["purchase-estimate", "purchase-preview"].includes(action)) {
       if (disposed || !window.isVisible() || window.isMinimized()) throw Error("Return to the visible app for the current price");
-      return withChatSignal(window, signal => callerCreditService.run(action, input, AbortSignal.any([signal, AbortSignal.timeout(action === "purchase-preview" ? 45000 : 15000)])), true);
+      return withChatSignal(window, signal => callerCreditService.run(action, input, AbortSignal.any([signal, AbortSignal.timeout(action === "purchase-preview" ? 45000 : 26000)])), true);
     }
     if (["purchase-approve", "credit-purchase-retry"].includes(action)) {
       if (disposed || busy) throw Error("Finish or cancel the open payment approval first");
