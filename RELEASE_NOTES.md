@@ -1,4 +1,12 @@
-# KAI Core Beta 0.7.43
+# KAI Core Beta 0.7.44 candidate
+
+Adds the documented `api.runtime.withLocalTask` primitive for plugin-owned local engines. It waits for accepted provider and local work, unloads Core's current chat model, and serializes other model demand until the plugin's task settles. Cancellation and shutdown wait for the plugin to reap its owned process before releasing resources. All publishers use the same API and existing model-management/local-inference permissions.
+
+KAI Assistant 0.3.6 uses this primitive for experimental local image generation. Image engines, model downloads and generated images belong to the Assistant plugin. No image network or Earn protocol is introduced. Local image generation needs the matching signed Core and Assistant builds; it requires no server update.
+
+This source candidate builds on the latest Core 0.7.43 recovery changes and the existing image-credit transport candidate. Signed installers and the plugin's detached publisher review remain required before a downloadable release.
+
+## Previous release: KAI Core Beta 0.7.43
 
 Earn now automatically reloads a selected installed model if its local engine exits while the earning worker remains connected. Previously, successful scheduler polling could hide the stopped engine from automatic recovery, leaving the computer unavailable until earning was stopped and started again.
 

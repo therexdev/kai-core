@@ -139,7 +139,10 @@ export interface FoundationApi {
     chat(input: ModelRequest, signal?: AbortSignal): Promise<ChatCompletion>;
     embeddings(input: { model: string; input: string | string[] | number[] | number[][]; [key: string]: unknown }, signal?: AbortSignal): Promise<JSONValue>;
   };
-  readonly runtime: { status(): Record<string, unknown> };
+  readonly runtime: {
+    status(): Record<string, unknown>;
+    withLocalTask<T>(options: { name: string }, run: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T>;
+  };
   readonly network: {
     status(): NetworkStatus;
     configure(input: { privacyMode: PrivacyMode }): Promise<NetworkStatus>;
