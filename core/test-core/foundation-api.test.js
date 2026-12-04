@@ -43,6 +43,18 @@ test("public native API has no raw Core object and checks each capability",t=>{
   const {api}=fixture(t,{permissions:[]});assert.equal(api.core,undefined);assert.equal(api.gateway,undefined);assert.equal(api.accountToken,undefined);
   assert.throws(()=>api.models.list(),/models.read/);assert.throws(()=>api.settings.get("key"),/storage.read/);assert.throws(()=>api.desktop.hostWindowId(),/desktop.windows/);assert.throws(()=>api.wallet.summary(),/wallet.read/);assert.throws(()=>api.secrets.encryptString("secret"),/secrets.use/);
 });
+test("plugin-owned local engines use shared compute admission, lifetime cancellation and initiating grants", async t => {
+  const f = fixture(t); let observed;
+  f.context.core.runtime.withLocalTask = async (name, run, { signal }) => { observed = { name, signal }; return run(signal); };
+  assert.equal(await f.api.runtime.withLocalTask({ name: "Render" }, async () => "local"), "local");
+  assert.equal(observed.name, "Community Test: Render"); assert.equal(f.calls.filter(x => x[0] === "payment").length, 0);
+  await assert.rejects(f.api.runtime.withLocalTask({ name: "Render", extra: true }, () => {}), /task name/);
+  const denied = fixture(t, { permissions: ["models.manage"] });
+  await assert.rejects(denied.api.runtime.withLocalTask({ name: "Render" }, () => {}), /inference.local/);
+  const origin = { permissions: ["inference.local"], signal: new AbortController().signal }; f.record.invocation = () => origin;
+  await assert.rejects(f.api.runtime.withLocalTask({ name: "Render" }, () => {}), /Initiating plugin requires models.manage/);
+  f.record.invocation = () => null; f.controller.abort(); assert.equal(observed.signal.aborted, true);
+});
 test("settings are scoped, copied and reject prototype paths",t=>{
   const a=fixture(t),b=fixture(t,{id:"community.other"});const value={items:[1]};a.api.settings.set("prefs.list",value);value.items.push(2);
   assert.deepEqual(a.api.settings.get("prefs.list"),{items:[1]});assert.equal(b.api.settings.get("prefs.list","missing"),"missing");

@@ -82,6 +82,8 @@ class RuntimeManager {
     this._networkWork = 0;
     this._localCheckRequests = 0;
     this._localCheckActive = false;
+    this._localTasks = new Set();
+    this._externalTask = null;
     this._admissionWaiters = new Set();
     this._networkPauseListeners = new Set();
     this._generationQueue = [];
@@ -98,7 +100,7 @@ class RuntimeManager {
    *  mid-load. The load guard reads this for attribution: GPU activity
    *  during our own work is ours, and never a reason to back off. */
   busy() {
-    return this._inflight > 0 || !!this._loading;
+    return this._inflight > 0 || !!this._loading || !!this._externalTask;
   }
 
   configureContext(alias, contextSize) {
@@ -186,6 +188,43 @@ class RuntimeManager {
     } };
   }
 
+  // A native plugin can own an inference engine while sharing Core's compute
+  // admission. Drain accepted provider work, take the normal local queue slot,
+  // and unload the chat engine before giving the plugin the device. The plugin
+  // must await its child process exiting before its callback settles.
+  async withLocalTask(name, run, { signal } = {}) {
+    const epoch = this._stopEpoch, controller = new AbortController();
+    const taskSignal = AbortSignal.any([controller.signal, ...(signal ? [signal] : [])]);
+    let finish, pause, releaseSlot;
+    const task = { name, controller, done: new Promise(resolve => { finish = resolve; }) };
+    this._localTasks.add(task);
+    try {
+      this._assertDemand(epoch, taskSignal);
+      pause = await this.pauseNetworkWork(taskSignal);
+      releaseSlot = await this._generationSlot(name, taskSignal);
+      this._assertDemand(epoch, taskSignal);
+      this._externalTask = task;
+      this.onEvent({ type: "runtime:local-task", name, phase: "preparing" });
+      if (this._loading) await waitWithSignal(this._loading.promise.catch(() => {}), taskSignal);
+      this._assertDemand(epoch, taskSignal);
+      await this._drain(taskSignal);
+      await this._runtimeStopPromise;
+      if (this.runtime) {
+        this._runtimeStopPromise = Promise.resolve(this.runtime.stop());
+        await this._runtimeStopPromise;
+      }
+      this.runtime = null; this.activeAlias = null;
+      this.activeContextSize = null; this.requestedContextSize = null;
+      this._assertDemand(epoch, taskSignal);
+      this.onEvent({ type: "runtime:local-task", name, phase: "running" });
+      return await run(taskSignal);
+    } finally {
+      if (this._externalTask === task) { this._externalTask = null; this._wakeAdmissions(); }
+      releaseSlot?.(); pause?.release(); this._localTasks.delete(task); finish();
+      this.onEvent({ type: "runtime:local-task", name, phase: "finished" });
+    }
+  }
+
   status() {
     return {
       activeAlias: this.activeAlias,
@@ -196,6 +235,7 @@ class RuntimeManager {
       loadingAlias: this._loading?.alias || null,
       loadingStage: this._loading?.stage || null,
       inference: { activeAlias: this._generationActive?.alias || null, queued: this._generationQueue.length },
+      localTask: this._externalTask ? { name: this._externalTask.name } : null,
       runtime: this.runtime ? this.runtime.status() : null,
       // Why the last load failed (null after a success) — the UI shows
       // this instead of a bare "Model load failed" nobody can act on.
@@ -247,6 +287,10 @@ class RuntimeManager {
     // an orphan model load when the preceding model eventually becomes ready.
     for (;;) {
       this._assertDemand(epoch, signal);
+      while (this._externalTask) {
+        await this._waitAdmission(() => !this._externalTask, signal);
+        this._assertDemand(epoch, signal);
+      }
       const loading = this._loading;
       if (!loading) break;
       if (loading.alias === alias && loading.contextSize >= plan.contextSize && loading.contextSize <= plan.limit && !loading.controller.signal.aborted) return this._joinLoad(loading, signal);
@@ -358,7 +402,7 @@ class RuntimeManager {
   // download, reload or switch models after a stale status observation.
   acquireCurrent(alias) {
     this.models.resolveAlias(alias);
-    if (this._loading || this._generationActive || this._generationQueue.length || this._inflight || this.activeAlias !== alias || !this.runtime?.status().running) throw new Error("The current model changed before the local check started");
+    if (this._externalTask || this._loading || this._generationActive || this._generationQueue.length || this._inflight || this.activeAlias !== alias || !this.runtime?.status().running) throw new Error("The current model changed before the local check started");
     this._inflight += 1;
     let released = false;
     return { endpoint: this.runtime.endpoint, release: () => {
@@ -664,8 +708,10 @@ class RuntimeManager {
 
   stop() {
     const loading = this._loading;
+    const tasks = [...this._localTasks];
     this._stopEpoch++;
     this._stopped = true;
+    for (const task of tasks) task.controller.abort(new DOMException("Local compute stopped", "AbortError"));
     this._loading?.controller.abort(new DOMException("Model preparation stopped", "AbortError"));
     for (const entry of this._generationQueue.splice(0)) {
       entry.signal?.removeEventListener("abort", entry.abort);
@@ -676,7 +722,7 @@ class RuntimeManager {
     this.activeAlias = null;
     this.activeContextSize = null;
     this.requestedContextSize = null;
-    return Promise.all([this._runtimeStopPromise, loading?.promise.catch(() => {})]).then(() => undefined);
+    return Promise.all([this._runtimeStopPromise, loading?.promise.catch(() => {}), ...tasks.map(task => task.done)]).then(() => undefined);
   }
 }
 

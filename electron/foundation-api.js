@@ -170,7 +170,18 @@ function createFoundationApi(ctx, record) {
         return result;
       },
     }),
-    runtime:Object.freeze({status(){requireGrant("models.read");return structuredClone(core.runtime.status());}}),
+    runtime:Object.freeze({
+      status(){requireGrant("models.read");return structuredClone(core.runtime.status());},
+      async withLocalTask(options, run, extraSignal) {
+        requireGrant("models.manage"); requireGrant("inference.local");
+        if (!options || Object.keys(options).some(key => key !== "name") || typeof options.name !== "string" || !options.name.trim() || options.name.length > 120 || /[\x00-\x1f]/.test(options.name) || typeof run !== "function") throw Error("Supply a local task name and callback");
+        const owner = record.invocation?.();
+        for (const permission of ["models.manage", "inference.local"]) if (owner && !owner.permissions?.includes(permission)) throw Error(`Initiating plugin requires ${permission}`);
+        const requestSignal = AbortSignal.any([combined(extraSignal, 30 * 60 * 1000), ...(owner?.signal ? [owner.signal] : [])]);
+        requestSignal.throwIfAborted();
+        return core.runtime.withLocalTask(`${record.manifest.name}: ${options.name}`, run, { signal: requestSignal });
+      },
+    }),
     network:Object.freeze({
       status(){requireGrant("network.status");return structuredClone(core.gateway.network.status());},
       async configure({privacyMode}){requireGrant("network.configure");if(!["local-only","local-first","network"].includes(privacyMode))throw Error("Invalid privacy mode");if(!await confirm("Change AI privacy?",privacyMode))throw Error("Privacy change cancelled");return ctx.setPrivacyMode(privacyMode);},

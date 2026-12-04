@@ -85,6 +85,7 @@ Never write into `api.plugin.root`. Code is materialized from the signed package
 | --- | --- | --- |
 | `api.settings.get/set` | `storage.read/write` | Plugin-scoped JSON preferences; atomic writes, 4 MiB total. Dot-separated keys address nested objects. This is distinct from renderer `storage.get/set`. |
 | `api.models.list`, `api.runtime.status` | `models.read` | Shared model/runtime snapshots. |
+| `api.runtime.withLocalTask({name}, callback, signal?)` | `models.manage`, `inference.local` | Exclusive compute for a plugin-owned local engine; drain accepted network work and unload Core's chat runtime first. |
 | `api.models.ensure({alias}, signal?)` | `models.manage` | Requests a model load with a user review. The optional AbortSignal cancels the review and this caller’s preparation. |
 | `api.models.request/chat` | `inference.local` or `inference.network` | OpenAI-style messages. `request` returns a `Response`; `chat` returns parsed JSON and throws for failed responses. |
 | `api.models.embeddings` | `inference.local` | Text/token embeddings from a ready local model; no network aliases. |
@@ -187,6 +188,8 @@ before release. Native error details and upstream diagnostics may remain in
 English; never hide an actionable error because a translation is missing.
 
 ## Local inference, network inference and credits
+
+Native plugins that own another local inference engine can use `await api.runtime.withLocalTask({name: "Local generation"}, async signal => { /* spawn and await your engine here */ }, callerSignal)`. This shares the local queue, pauses new provider admissions, lets accepted work finish and unloads the chat model before the callback runs. It does not download an engine, start a process, spend credits or register an Earn model. The initiating plugin and engine owner both need `models.manage` and `inference.local`. The callback receives a signal combining caller cancellation, plugin revocation, Core stop and a 30-minute ceiling. Stop and reap all owned children before settling the callback; admission stays held until it settles. Keep feature dependencies, model packages, downloaded-engine verification and saved results in your own plugin. `runtime.status().localTask` reports the active task name. This method works in Local-Only mode and never authorizes a network fallback.
 
 Use an explicit installed local alias with `api.models.chat({model, messages, max_tokens})` for local work. No network fallback is implicit. For streaming local responses, use `api.models.request({...input, stream: true}, signal)` and consume/cancel its body. Pass a per-operation AbortSignal to model requests and loads so Stop cancels work before headers, during preparation, and while queued. Local generations run one at a time in request order. Cancelling one caller never cancels a load another caller still needs. `api.runtime.status()` includes `loadingAlias`, `loadingStage`, and `inference: {activeAlias, queued}` for preparation and queue feedback.
 
