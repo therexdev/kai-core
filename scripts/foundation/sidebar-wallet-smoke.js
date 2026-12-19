@@ -1,5 +1,5 @@
 "use strict";
-// Real sandboxed Electron layout; balances/prices are synthetic and all
+// Real sandboxed Electron layout; balances are synthetic and all
 // external network requests are blocked. No wallet keys or funds are used.
 const fs = require("node:fs"), path = require("node:path"), os = require("node:os"), assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url"), { _electron } = require("playwright-core");
@@ -21,7 +21,9 @@ fs.writeFileSync(path.join(temp, "desktop.cjs"), `const {app,BrowserWindow,sessi
     const page = await app.firstWindow(); page.on("pageerror", e => errors.push(e.message));
     await page.waitForFunction(() => !!window.KaiSidebarWallet);
     await page.evaluate(() => window.KaiSidebarWallet.observe({ address: "fixture-wallet", unlocked: false }, "network"));
-    await page.waitForFunction(() => document.getElementById("sidebar-wallet-usd").textContent === "$116.65 USD");
+    await page.waitForFunction(() => document.getElementById("sidebar-wallet-amount")?.textContent === "3,732.8058");
+    assert.equal(await page.locator("#sidebar-wallet-usd").count(), 0);
+    assert.match(await page.locator("#sidebar-wallet").getAttribute("aria-label"), /3,732\.8058 KOIN/);
     assert.equal(await page.locator("#sidebar-wallet-amount").innerText(), "3,732.8058");
     assert.match(await page.locator("#sidebar-wallet").getAttribute("title"), /3732\.80583588 KOIN/);
     for (const width of [1150, 800, 520]) {
@@ -29,31 +31,32 @@ fs.writeFileSync(path.join(temp, "desktop.cjs"), `const {app,BrowserWindow,sessi
       await page.waitForFunction(w => innerWidth === w, width);
       const geometry = await page.evaluate(() => {
         const rect = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { x: r.x, right: r.right, y: r.y, bottom: r.bottom, width: r.width, height: r.height }; };
-        return { card: rect("#sidebar-wallet"), chat: rect('[data-page="chat"]'), rail: rect("#sidebar"), amount: rect("#sidebar-wallet-amount"), usd: rect("#sidebar-wallet-usd"), overflow: document.documentElement.scrollWidth > innerWidth };
+        return { card: rect("#sidebar-wallet"), chat: rect('[data-page="chat"]'), rail: rect("#sidebar"), amount: rect("#sidebar-wallet-amount"), overflow: document.documentElement.scrollWidth > innerWidth };
       });
       assert.ok(geometry.card.bottom <= geometry.chat.y && geometry.chat.y - geometry.card.bottom <= 24);
       assert.ok(geometry.card.right < geometry.rail.right && geometry.card.height <= 80); assert.equal(geometry.overflow, false);
-      if (width > 600) assert.ok(geometry.usd.y > geometry.amount.y);
+      if (width > 600) assert.ok(geometry.amount.height > 0 && geometry.amount.right <= geometry.card.right);
       else assert.equal(await page.locator(".sidebar-wallet-icon").isVisible(), true);
       await page.screenshot({ path: path.join(output, `sidebar-${width}.png`) });
     }
     assert.equal(await page.locator('.nav-item[data-page="wallet"]').count(), 0);
     assert.equal(await page.locator('[data-page="wallet"]').count(), 1);
-    report.checks.push("Compact two-line KOIN/USD card sits above Chat at desktop, narrow and collapsed widths, replacing the Wallet menu item");
+    report.checks.push("Compact KOIN-only card sits above Chat at desktop, narrow and collapsed widths, replacing the Wallet menu item");
     await page.locator("#sidebar-wallet").click(); assert.equal(await page.evaluate(() => window.destination), "wallet");
     report.checks.push("Clicking the card opens Wallet");
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1150, 850));
     await page.evaluate(() => window.KaiI18n.setLanguage("de"));
     await page.waitForFunction(() => document.getElementById("sidebar-wallet-amount").textContent === "3.732,8058");
-    assert.match(await page.locator("#sidebar-wallet-usd").innerText(), /116,65/);
+    assert.equal(await page.locator("#sidebar-wallet-usd").count(), 0);
     await page.evaluate(() => { window.fixtureAmount = "184467440737.09551615"; return window.KaiSidebarWallet.refresh(); });
     assert.match(await page.locator("#sidebar-wallet").getAttribute("title"), /184467440737\.09551615 KOIN/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     report.checks.push("Shared language changes and maximum token amounts keep a bounded layout with exact hover text");
     await page.evaluate(() => window.KaiSidebarWallet.observe({ address: "fixture-wallet" }, "local-only"));
-    await page.waitForFunction(() => document.getElementById("sidebar-wallet-usd").textContent === "— USD");
-    assert.deepEqual(await page.evaluate(() => [...new Set(window.calls)].sort()), ["purchase-estimate", "wallet.summary"]);
-    assert.deepEqual(errors, []); report.checks.push("Read-only card needs no wallet unlock and hides the USD estimate in Local-Only"); report.status = "passed";
+    await page.evaluate(() => window.KaiSidebarWallet.refresh());
+    assert.equal(await page.locator("#sidebar-wallet-usd").count(), 0);
+    assert.deepEqual(await page.evaluate(() => [...new Set(window.calls)]), ["wallet.summary"]);
+    assert.deepEqual(errors, []); report.checks.push("Read-only card needs no wallet unlock and does not request a USD estimate in either privacy mode"); report.status = "passed";
   } catch (error) { report.status = "failed"; report.error = error.stack; throw error; }
   finally { fs.writeFileSync(path.join(output, "report.json"), JSON.stringify(report, null, 2)); if (app) await app.close(); fs.rmSync(temp, { recursive: true, force: true }); }
   console.log(JSON.stringify(report, null, 2));
