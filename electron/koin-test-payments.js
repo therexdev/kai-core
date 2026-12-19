@@ -385,6 +385,12 @@ class TestPayments {
           args = await this.#purchaseQuote(amount, this.#owner(), task.abort.signal, { fresh }); guard();
           const expected = dollars === undefined || dollars === null ? amount : require("../core/lib/koin-network/purchase-quote").nativeForDollars(dollars, args?.purchase_quote?.usd_per_koin);
           if (args?.account !== encodedAddress(this.#owner()) || args?.amount !== expected) throw Error("Purchase price does not match your request");
+          if (this.#config.fixedKoinPurchaseCompatV1 === true) {
+            if (dollars != null || fresh) throw Error("Review a new fixed-price quote.");
+            await require("./credit-fixed-v1").verify(this.#client.d, args, { now: this.#clock(), version: this.#config.version, account: encodedAddress(this.#owner()) });
+            require("../core/lib/koin-network/purchase-limits").assertNative(args.amount, args.purchase_quote.usd_per_koin);
+            guard(); return;
+          }
           await require("../core/lib/koin-network/purchase-quote").verify(this.#client.d, args, { now: this.#clock(), version: this.#config.version });
           const limits = require("../core/lib/koin-network/purchase-limits");
           if (dollars !== undefined && dollars !== null) limits.assertDollars(dollars);

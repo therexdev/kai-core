@@ -1,6 +1,7 @@
 "use strict";
 const { utils } = require("koilib"), P = require("../core/lib/koin-network/job-protocol");
 const USD = require("../core/lib/koin-network/purchase-quote");
+const COMPAT = require("./credit-fixed-v1");
 const PurchaseLimits = require("../core/lib/koin-network/purchase-limits");
 const Provenance = require("../core/lib/koin-network/purchase-provenance");
 const crypto = require("node:crypto");
@@ -84,11 +85,36 @@ class CreditPurchaseQuotes {
     return { quote: { id, koin: USD.dollars(q.amount), credits: USD.credits(q.credits), usd: USD.dollars(q.credits), observedAt: price.marketObservedAt, expiresAt: Number(q.expires_at),
       priceDetails: { usdPerKoin: USD.dollars(price.usdPerKoinAtoms), windowSeconds: price.windowSeconds, referenceKind: price.referenceKind } } };
   }
+  async previewFixed(c,input,signal,{fresh=false}={}){
+    if(!input || Object.keys(input).join()!=="packs")throw Error("Select a credit pack count.");
+    const pack=COMPAT.packAtoms(input.packs),scope=this.scope(c);
+    const mode = "fixed-koin-v1";
+    if(c.config.fixedKoinPurchaseCompatV1!==true||!utils.isChecksumAddress(c.config.owner))throw Error("Fixed checkout unavailable.");
+    const account=utils.encodeBase64url(utils.decodeBase58(c.config.owner));
+    if(fresh||this.intent?.scope!==scope||this.intent?.packs!==input.packs)this.intent={scope,packs:input.packs,id:crypto.randomBytes(32).toString("hex")};
+    const intent=this.intent,cap=await c.flow.call("capabilities",{},signal);
+    signal?.throwIfAborted();
+    if(this.intent!==intent||cap?.capabilities?.fixedKoinPurchaseCompatV1!==true)throw Error("Fixed checkout unavailable.");
+    const {args}=await c.flow.call("quote-fixed-koin",{packs:intent.packs,intentId:intent.id},signal);
+    signal?.throwIfAborted();
+    const q=await COMPAT.verify(c.config.deployment,args,{now:this.clock(),version:c.config.version,packs:intent.packs,account});
+    signal?.throwIfAborted();
+    if(this.intent!==intent||q.amount!==pack.amount||q.credits!==pack.credits)throw Error("Quote not for this selection.");
+    const id=Buffer.from(q.id,"base64url").toString("hex");
+    this.quotes.clear(); this.quotes.set(id,{scope,args:structuredClone(args),mode,account,packs:intent.packs,intentId:intent.id});
+    return {quote:{id,mode,koin:USD.dollars(q.amount),credits:USD.credits(q.credits),expiresAt:Number(q.expires_at)}};
+  }
   async consumeSelection(c, id, signal, { allowExpired = false } = {}) {
     P.digest(id); const saved = this.quotes.get(id); this.quotes.delete(id);
     if (saved && this.intent?.id === saved.intentId) this.intent = null;
     if (!saved || saved.scope !== this.scope(c)) throw Error("Refresh the exchange quote before reviewing payment");
     signal?.throwIfAborted();
+    if(saved.mode==="fixed-koin-v1"){
+      if(c.config.fixedKoinPurchaseCompatV1!==true)throw Error("Review a new fixed-price quote.");
+      await COMPAT.verify(c.config.deployment,saved.args,{now:this.clock(),version:c.config.version,packs:saved.packs,account:saved.account});
+      signal?.throwIfAborted();
+      return {args:structuredClone(saved.args),mode:saved.mode,packs:saved.packs};
+    }
     const q = await USD.verify(c.config.deployment, saved.args, { ...(allowExpired ? {} : { now: this.clock() }), version: c.config.version });
     Provenance.verify(q, saved.provenance, { expectedPricingPolicyHash: c.config.pricingPolicyHash });
     return { args: structuredClone(saved.args), usd: saved.usd };

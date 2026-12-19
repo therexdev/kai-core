@@ -268,9 +268,28 @@ $("hide-backup").onclick = hideBackup;
 $("lock-wallet").onclick = e => { hideBackup(); return action(e.currentTarget, () => bridge.call("wallet.lock")); };
 $("connect-wallet").onclick = e => action(e.currentTarget, async () => { await bridge.credit("wallet-connect"); window.KaiCredits.clear(); await window.KaiCredits.refresh(); });
 $("import-model").onclick = e => action(e.currentTarget, async () => { const r = await bridge.call("models.import"); if (r) { notices["model-message"].clear(); await api("/core/models/import", { path: r.file }); } });
-let priceBusy = false;
-async function price() { if (!bridge || priceBusy || page !== "buy-credits" || snapshot?.network.privacyMode === "local-only") return; priceBusy = true; const generation = ++priceGeneration, usd = $("usd").value; try { const r = await bridge.credit("purchase-estimate", { usd }); if (generation === priceGeneration) text("price", KaiLocale.message`Estimated payment: ${r.estimate.koin} KOIN · ${r.estimate.credits} credits`); } catch (e) { if (generation === priceGeneration) text("price", e.message); } finally { priceBusy = false; } }
-$("usd").oninput = () => { priceGeneration++; text("price", KaiLocale.message(["The exact KOIN payment will be shown before approval."])); };
+let priceBusy = false, purchaseMode = null;
+const fixedQuoteMode = cap => cap?.fixedKoinPurchaseCompatV1 === true ? "fixed-koin-v1" : null;
+function showPurchaseMode(fixed) {
+  const mode = fixed ? "fixed" : "usd", input = $("usd");
+  if (mode !== purchaseMode) input.value = "1";
+  purchaseMode = mode;
+  input.min = input.step = fixed ? "1" : "0.01"; input.max = "1000";
+  text("purchase-amount-label", fixed ? "Credit packs (1,000 credits each)" : "Purchase amount (USD, maximum $1,000)");
+  text("purchase-amount-prefix", fixed ? "" : "$");
+}
+function fixedPackPrice() {
+  const packs = Number($("usd").value);
+  text("price", Number.isSafeInteger(packs) && packs >= 1 && packs <= 1000
+    ? KaiLocale.message`${50 * packs} KOIN · ${1000 * packs} credits` : "Choose a whole number of credit packs.");
+}
+async function price() { if (!bridge || priceBusy || page !== "buy-credits" || snapshot?.network.privacyMode === "local-only") return; priceBusy = true; const generation = ++priceGeneration, usd = $("usd").value; try { const cap = await bridge.credit("purchase-capabilities");
+    if (generation !== priceGeneration) return;
+    if (!fixedQuoteMode(cap) && typeof cap?.purchasePricePreview !== "boolean") throw Error("Could not verify checkout availability.");
+    showPurchaseMode(!!fixedQuoteMode(cap));
+    if (purchaseMode === "fixed") { fixedPackPrice(); return; }
+    const r = await bridge.credit("purchase-estimate", { usd: $("usd").value }); if (generation === priceGeneration) text("price", KaiLocale.message`Estimated payment: ${r.estimate.koin} KOIN · ${r.estimate.credits} credits`); } catch (e) { if (generation === priceGeneration) text("price", e.message); } finally { priceBusy = false; } }
+$("usd").oninput = () => { priceGeneration++; if (purchaseMode === "fixed") fixedPackPrice(); else text("price", KaiLocale.message(["The exact KOIN payment will be shown before approval."])); };
 $("buy-credits").onsubmit = async e => {
   e.preventDefault(); const usd = $("usd").value, token = window.KaiPurchaseStatus.begin("buy"); if (!token) return;
   notices["purchase-state"].clear();
@@ -279,7 +298,16 @@ $("buy-credits").onsubmit = async e => {
     if (!window.KaiPurchaseStatus.current(token)) return;
     if (connected.state === "cancelled") { text("purchase-state", "Purchase cancelled. No payment was approved."); return; }
     if (connected.state && !["ready", "connected"].includes(connected.state)) throw Error(connected.detail || "Unlock and connect your wallet to continue");
-    const r = await bridge.credit("purchase-preview", { usd });
+    const selectedMode = purchaseMode, cap = await bridge.credit("purchase-capabilities");
+    if (!window.KaiPurchaseStatus.current(token)) return;
+    if (!fixedQuoteMode(cap) && typeof cap?.purchasePricePreview !== "boolean") throw Error("Could not verify checkout availability.");
+    const quoteMode = fixedQuoteMode(cap), fixed = !!quoteMode;
+    showPurchaseMode(fixed);
+    if (!selectedMode || selectedMode !== purchaseMode || $("usd").value !== usd) throw Error("Checkout changed. Review the amount and try again.");
+    const packs = Number(usd);
+    if (fixed && (!Number.isSafeInteger(packs) || packs < 1 || packs > 1000)) throw Error("Choose a whole number of credit packs.");
+    const r = await bridge.credit("purchase-preview", fixed ? { packs } : { usd });
+    if ((r.quote.mode ?? null) !== quoteMode) throw Error("Checkout quote type changed. Review a new quote.");
     if (!window.KaiPurchaseStatus.current(token)) return;
     if ($("usd").value !== usd) throw Error("Amount changed. Review a new quote.");
     text("price", KaiLocale.message`${r.quote.koin} KOIN · ${r.quote.credits} credits`);
