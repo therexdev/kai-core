@@ -4,6 +4,7 @@
   "config": {
     "schema": 1,
     "mode": "mainnet-pilot",
+    "fixedKoinPurchaseCompatV1": true,
     "deployment": {
       "schema": 1,
       "network": "mainnet",

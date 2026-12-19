@@ -50,7 +50,9 @@ function purchaseDirectory(dataDir, directory, config) {
   if (fs.existsSync(manifest) && fs.existsSync(journals)) {
     if (fs.lstatSync(manifest).isSymbolicLink() || fs.statSync(manifest).size > 16384) throw Error("Review earlier USD payment configuration");
     const saved = require("./koin-test-config").configuration(JSON.parse(fs.readFileSync(manifest, "utf8")));
-    if (isDeepStrictEqual(saved, config)) return journals;
+    const { fixedKoinPurchaseCompatV1: _newCompat, ...currentIdentity } = config;
+    const { fixedKoinPurchaseCompatV1: _oldCompat, ...savedIdentity } = saved;
+    if (isDeepStrictEqual(savedIdentity, currentIdentity)) return journals;
   }
   return path.join(directory, "journals");
 }

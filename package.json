@@ -1,7 +1,7 @@
 {
   "name": "kai-core-desktop",
   "productName": "KAI Core Beta",
-  "version": "0.7.43",
+  "version": "0.7.44",
   "private": true,
   "description": "KAI Core Beta: a documented foundation for independent plugins",
   "license": "MIT",
@@ -164,6 +164,7 @@
       "electron/core-update-install.js",
       "electron/core-updates.js",
       "electron/core-wallet.js",
+      "electron/credit-fixed-v1.js",
       "electron/credit-model-pricing.js",
       "electron/credit-models.js",
       "electron/credit-network-eligibility.js",

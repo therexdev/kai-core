@@ -52,7 +52,7 @@ class CreditPurchases {
   async estimate(c, input, signal) { return this.quotes.estimate(c, input, signal); }
   async preview(c, input, signal) {
     const op = this.beginProgress(c, "getting-price");
-    try { const result = await this.quotes.preview(c, input, signal); op.quoteId = result.quote.id; return result; }
+    try { const result = await (c.config.fixedKoinPurchaseCompatV1 === true ? this.quotes.previewFixed(c, input, signal) : this.quotes.preview(c, input, signal)); op.quoteId = result.quote.id; return result; }
     catch (error) { this.report(op, signal?.aborted ? "stopped" : "failed"); throw error; }
   }
   async status(c, signal) {

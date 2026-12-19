@@ -6,11 +6,12 @@ const { scheduler } = require("../core/lib/koin-network/grant-chat");
 const { utils } = require("koilib");
 function configuration(value) {
   const fields = "deployment,limits,maxOutput,maxRcPerDay,maxRcPerTransaction,mode,model,owner,policyHash,schedulerUrl,schema,version";
-  const expected = [...fields.split(","), ...["pricingPolicyHash", "catalogExtension"].filter(k => value && Object.hasOwn(value,k))].sort().join();
+  const expected = [...fields.split(","), ...["pricingPolicyHash", "catalogExtension", "fixedKoinPurchaseCompatV1"].filter(k => value && Object.hasOwn(value,k))].sort().join();
   if (!value || Object.keys(value).sort().join() !== expected ||
       value.schema !== 1 || !["test-deployment", "mainnet-pilot"].includes(value.mode)) throw Error("Exact public Test deployment manifest required");
   const c = structuredClone(value), client = new KoinChain(c.deployment);
   assertPaymentMode(c.mode, client); c.deployment = structuredClone(client.d);
+  if (Object.hasOwn(c, "fixedKoinPurchaseCompatV1") && (c.fixedKoinPurchaseCompatV1 !== true || !require("../core/lib/koin-network/product").isUsd(c.deployment))) throw Error("Fixed pricing requires the pinned V1 credit contract");
   // Older saved contexts remain readable for chat/payment recovery. New USD
   // purchases separately require the explicit pricing-policy pin.
   if (Object.hasOwn(c, "pricingPolicyHash")) {

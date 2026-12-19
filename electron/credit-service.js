@@ -159,11 +159,13 @@ class CreditService {
     if (auth.deviceFree) authority = this.deviceFree;
     if (verifiedAuth) authority.assertCreditAuthorization(auth, base.schedulerUrl);
     if (!auth.deviceFree) this.deviceFree?.clear();
-    const config = { ...base, owner: auth.owner }, root = path.join(this.dataDir, "credit-account-v2", P.hash(auth.accountId)), key = P.hash(JSON.stringify(config));
+    const config = { ...base, owner: auth.owner };
+    const { fixedKoinPurchaseCompatV1: _compatFlag, ...journalIdentity } = config;
+    const root = path.join(this.dataDir, "credit-account-v2", P.hash(auth.accountId)), key = P.hash(JSON.stringify(journalIdentity));
     // New product files never overwrite custody/prepaid-v1 or their journals.
     const directory = path.join(root, key); fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const metadata = path.join(directory, "context.json");
-    if (!fs.existsSync(metadata)) fs.writeFileSync(metadata, JSON.stringify({ config, accountId: auth.accountId }), { flag: "wx", mode: 0o600 });
+    if (!fs.existsSync(metadata)) fs.writeFileSync(metadata, JSON.stringify({ config: journalIdentity, accountId: auth.accountId }), { flag: "wx", mode: 0o600 });
     const access = { ...(auth.deviceFree ? { invalidate: () => authority.invalidate(auth) } : {}), authorize: (pin, nextSignal) => {
       nextSignal?.throwIfAborted();
       authority.assertCreditAuthorization(auth, pin);
@@ -238,7 +240,9 @@ class CreditService {
     return { config: this.service.config };
   }
   async purchaseCapabilities(signal) {
-    return this.purchases.estimateCapabilities(this.purchaseDisplayContext(signal), signal);
+    const c = this.purchaseDisplayContext(signal);
+    if (c.config.fixedKoinPurchaseCompatV1 === true) return { fixedKoinPurchaseCompatV1: true, purchasePricePreview: false, purchasePriceSource: "fixed-pack" };
+    return this.purchases.estimateCapabilities(c, signal);
   }
   async info(signal) {
     if (this.service.state !== "ready") return { enabled: true, configured: true, product: "prepaid-usd-v1", blocked: this.service.reason, activation: "unavailable", recoveryAvailable: false };
@@ -253,7 +257,9 @@ class CreditService {
   }
   async run(action, input, signal, window, expectedCreditBinding) {
     if (action === "purchase-estimate") {
-      const c = this.purchaseDisplayContext(signal), result = await this.purchases.estimate(c, input, signal);
+      const c = this.purchaseDisplayContext(signal);
+      if (c.config.fixedKoinPurchaseCompatV1 === true) throw Error("Use the fixed KOIN credit pack.");
+      const result = await this.purchases.estimate(c, input, signal);
       if (this.purchaseDisplayContext(signal).config !== c.config) throw Error("The pricing configuration changed; refresh the estimate");
       return result;
     }

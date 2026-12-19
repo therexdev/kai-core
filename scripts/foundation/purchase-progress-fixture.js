@@ -4,7 +4,11 @@
 const assert = require("node:assert/strict"), path = require("node:path");
 function install(runtimeRoot) {
   const { CreditService } = require(path.join(runtimeRoot, "electron/credit-service"));
-  const state = global.__purchaseProgressFixture = { actions: [], localPurchase: null, value: null, finish: null };
+  const fixed = require(path.join(runtimeRoot, "core/lib/koin-network/credit-service.json")).config?.fixedKoinPurchaseCompatV1 === true;
+  const state = global.__purchaseProgressFixture = { fixed, actions: [], localPurchase: null, value: null, finish: null };
+  CreditService.prototype.purchaseCapabilities = async function () {
+    return fixed ? { fixedKoinPurchaseCompatV1: true, purchasePricePreview: false } : { purchasePricePreview: true };
+  };
   const originalRun = CreditService.prototype.run;
   CreditService.prototype.purchaseInfo = async function () {
     state.service = this;
@@ -16,8 +20,12 @@ function install(runtimeRoot) {
   };
   CreditService.prototype.run = async function (action, ...args) {
     if (action === "purchase-sync") return; // Never use real chain endpoints in this UI fixture.
-    if (action === "purchase-estimate") return { estimate: { koin: "600", credits: "60,000" } };
-    if (action === "purchase-preview") { state.actions.push(action); state.emit("getting-price"); return { quote: { id: "fixture-quote", koin: "600", credits: "6000000000" } }; }
+    if (action === "purchase-estimate") { assert.equal(fixed, false, "Fixed checkout must not call the USD estimate"); return { estimate: { koin: "600", credits: "60,000" } }; }
+    if (action === "purchase-preview") {
+      assert.deepEqual(args[0], fixed ? { packs: 1 } : { usd: "60" });
+      state.actions.push(action); state.emit("getting-price");
+      return { quote: { id: "fixture-quote", ...(fixed ? { mode: "fixed-koin-v1", koin: "50", credits: "1000" } : { koin: "600", credits: "6000000000" }) } };
+    }
     if (action === "purchase-approve") {
       state.actions.push(action); state.emit("wallet-approval");
       return new Promise(resolve => { state.finish = () => resolve({ state: "pending", purchase: { txId: state.localPurchase.txId } }); });
@@ -30,7 +38,13 @@ async function check({ app, page, report, capture, until }) {
   await page.evaluate(() => window.KaiPurchaseStatus.refresh());
   const card = page.locator('[data-panel="buy-credits"] [data-purchase-status]'), buy = page.locator('#buy-credits button[type=submit]');
   await until(() => buy.isEnabled(), "Buy did not become available after verified status");
-  await page.locator("#usd").fill("60"); await buy.click();
+  const fixed = await app.evaluate(() => global.__purchaseProgressFixture.fixed);
+  const expectedLabel = fixed ? /Credit packs/ : /Purchase amount \(USD/;
+  await until(async () => {
+    await page.evaluate(() => window.price());
+    return expectedLabel.test(await page.locator("#purchase-amount-label").textContent());
+  }, "Checkout did not verify the expected purchase mode");
+  await page.locator("#usd").fill(fixed ? "1" : "60"); await buy.click();
   await until(async () => /approval window/.test(await card.textContent()), "Real preload did not deliver approval progress");
   assert.equal(await buy.isDisabled(), true); assert.equal(await card.locator("[data-purchase-spinner]").isVisible(), true);
   const txId = "0x1220" + "b".repeat(64);

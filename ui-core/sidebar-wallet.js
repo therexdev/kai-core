@@ -60,7 +60,7 @@
           atoms(balance.koin); state.balance = { address, network: balance.network, tokenSymbol: balance.tokenSymbol, koin: balance.koin, observedAt: balance.observedAt }; state.error = false; paint();
         } catch { if (current()) { state.error = true; state.price = null; paint(); } return; }
         finally { clearTimer(deadline); }
-        if (!current() || state.privacy === "local-only" || state.balance.network !== "mainnet") { if (current()) { state.price = null; paint(); } return; }
+        if (!current() || typeof price !== "function" || state.privacy === "local-only" || state.balance.network !== "mainnet") { if (current()) { state.price = null; paint(); } return; }
         try {
           const result = await Promise.race([price(), new Promise((_, reject) => { deadline = setTimer(() => reject(Error("KOIN price unavailable")), 16000); })]);
           if (!current()) return;
@@ -82,13 +82,14 @@
     const button = root?.document?.getElementById("sidebar-wallet"), bridge = root?.kaiCore;
     if (!button || !bridge) return;
     const $ = id => root.document.getElementById(id), locale = root.KaiI18n;
-    const controller = createController({ call: (...args) => bridge.call(...args), price: () => bridge.credit("purchase-estimate", { usd: "1" }),
+    const controller = createController({ call: (...args) => bridge.call(...args),
       render(state) {
         const view = presentation(state, Date.now(), locale?.language || "en");
         $("sidebar-wallet-amount").textContent = view.koin; $("sidebar-wallet-token").textContent = view.symbol;
-        $("sidebar-wallet-usd").textContent = `${view.usd} USD`; button.dataset.stale = String(view.stale);
-        button.title = [view.exact, `${view.usd} USD`, locale?.t(view.hint) || view.hint].filter(Boolean).join("\n");
-        button.setAttribute("aria-label", `${locale?.t("Open wallet") || "Open wallet"}: ${view.koin} ${view.symbol}, ${view.usd} USD`);
+        button.dataset.stale = String(view.stale);
+        const hint = !state.address ? "Set up wallet" : !view.exact || view.stale ? "Wallet balance unavailable" : null;
+        button.title = [view.exact, hint && (locale?.t(hint) || hint)].filter(Boolean).join("\n");
+        button.setAttribute("aria-label", `${locale?.t("Open wallet") || "Open wallet"}: ${view.koin} ${view.symbol}`);
       } });
     button.onclick = () => root.dispatchEvent(new CustomEvent("kai-core-navigate", { detail: { page: "wallet" } }));
     root.document.addEventListener("visibilitychange", () => controller.setVisible(!root.document.hidden));
