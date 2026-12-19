@@ -67,6 +67,16 @@ async function check({ app, page, report, capture, until }) {
   await until(async () => /Waiting for payment confirmation/.test(await card.textContent()), "Reload did not restore saved progress");
   assert.equal(await buy.isDisabled(), true);
   report.checks.push("Native progress bridge shows approval, sending, saved transaction, and pending across navigation/reload; repeated Buy sends no second request");
+  await app.evaluate(() => { const s = global.__purchaseProgressFixture;
+    s.emit("awaiting-confirmation", { confirmationState: "included", blockHeight: "42041095", irreversibleHeight: "42041072", checkedAt: Date.now() });
+  });
+  await until(async () => /23 more blocks/.test(await card.textContent()) && /Last successful check/.test(await card.textContent()), "Included-payment tracking detail did not reach the real renderer");
+  await app.evaluate(() => { const s = global.__purchaseProgressFixture;
+    s.emit("updating-credits", { confirmationState: "finalized", irreversibleHeight: "42041095", checkedAt: Date.now() });
+  });
+  await until(async () => /Adding credits/.test(await card.textContent()), "Finalized transaction did not show credit registration");
+  assert.doesNotMatch(await card.textContent(), /Credits added/);
+  assert.equal(await buy.isDisabled(), true);
   await app.evaluate(() => global.__purchaseProgressFixture.emit("confirmation-unavailable"));
   await until(async () => /Confirmation check delayed/.test(await card.textContent()), "Confirmation failure was hidden");
   assert.equal(await card.locator("[data-purchase-spinner]").isHidden(), true); assert.equal(await buy.isDisabled(), true);

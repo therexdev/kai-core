@@ -17,6 +17,9 @@ function purchaseProgress(value) {
     if (typeof height === "string" && /^(0|[1-9]\d{0,19})$/.test(height)) result[key] = height;
     else if (Number.isSafeInteger(height) && height >= 0) result[key] = String(height);
   }
+  if (["waiting", "included", "finalized", "reverted"].includes(value.confirmationState) && Number.isSafeInteger(value.checkedAt) && value.checkedAt > 0 && value.checkedAt <= value.updatedAt) {
+    result.confirmationState = value.confirmationState; result.checkedAt = value.checkedAt;
+  }
   if (["credited", "cancelled", "checked"].includes(value.outcome)) result.outcome = value.outcome;
   return result;
 }
