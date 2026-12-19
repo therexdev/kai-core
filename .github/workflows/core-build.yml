@@ -1,7 +1,7 @@
 name: KAI Core Beta installers
 on:
   push:
-    branches: [main, foundation-v1, codex/kai-fixed-koin-compat-v1]
+    branches: [main, foundation-v1]
     paths-ignore:
       - README.md
       - RELEASE_NOTES.md
