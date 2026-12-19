@@ -25,11 +25,15 @@ class CreditPurchases {
   }
   report(op, stage, detail = {}) {
     if (!op || op !== this.purchaseOperation || op.closed) return;
-    const allowed = ["txId", "blockHeight", "irreversibleHeight", "outcome"], safe = {};
+    const allowed = ["txId", "blockHeight", "irreversibleHeight", "outcome", "checkedAt"], safe = {};
     for (const key of allowed) if (detail[key] !== undefined) safe[key] = detail[key];
+    if (safe.txId && safe.txId !== op.value.txId) {
+      for (const field of ["blockHeight", "irreversibleHeight", "checkedAt", "confirmationState"]) delete op.value[field];
+    }
     if (detail.state) {
       op.confirmation = structuredClone(detail);
-      delete op.value.blockHeight; delete op.value.irreversibleHeight;
+      delete op.value.blockHeight; delete op.value.irreversibleHeight; delete op.value.checkedAt;
+      safe.confirmationState = detail.state;
     }
     op.value = { ...op.value, ...safe, stage, updatedAt: this.clock() };
     try { this.progress(structuredClone(op.value)); } catch {}

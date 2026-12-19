@@ -71,7 +71,7 @@
   setInterval(() => { if (!document.hidden) paint(window.KaiCredits.get()); }, 1000);
   window.addEventListener("kai-account-signed-out", () => { window.KaiCredits.clear(); window.KaiCredits.refresh(); });
   window.addEventListener("kai-credit-identity-changed", () => { window.KaiCredits.clear(); window.KaiCredits.refresh(); });
-  window.addEventListener("kai-network-account-changed", () => window.KaiCredits.refresh());
+  window.addEventListener("kai-network-account-changed", () => { window.KaiCredits.clear(); window.KaiCredits.refresh(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) window.KaiCredits.refresh(); });
   // Refresh before the 30-second freshness boundary so a normal background
   // read does not briefly relabel the balance as stale. Errors and overdue

@@ -82,20 +82,42 @@
     const button = root?.document?.getElementById("sidebar-wallet"), bridge = root?.kaiCore;
     if (!button || !bridge) return;
     const $ = id => root.document.getElementById(id), locale = root.KaiI18n;
+    const creditAmount = $("sidebar-wallet-credits-amount"), creditLabel = $("sidebar-wallet-credits-label");
+    const t = text => locale?.t(text) || text;
+    let walletView, creditState, privacy = "local-only", creditExpiry, unsubscribe;
+    function repaint() {
+      root.clearTimeout(creditExpiry);
+      if (!walletView) return;
+      const label = t("AI usage credits"), now = Date.now();
+      // KaiCredits owns reads and identity generations. Display exactly its
+      // verified available balance, never an estimate or another RPC.
+      const display = privacy !== "local-only" && creditState ? root.KaiCreditPresentation?.(creditState, now) : null;
+      const ready = display?.usd && !display.stale;
+      const amount = ready ? display.total : display?.refreshing && !creditState.snapshot ? "…" : "—";
+      if (creditAmount) creditAmount.textContent = amount;
+      if (creditLabel) creditLabel.textContent = label;
+      const descriptor = ready ? amount + " " + label : label + ": " + amount;
+      button.title = [walletView.exact, walletView.hint, descriptor].filter(Boolean).join("\n");
+      button.setAttribute("aria-label", t("Open wallet") + ": " + walletView.koin + " " + walletView.symbol + ", " + descriptor);
+      const expires = creditState?.snapshot?.receivedAt + 30001;
+      if (ready && expires > now) creditExpiry = root.setTimeout(repaint, expires - now);
+    }
     const controller = createController({ call: (...args) => bridge.call(...args),
       render(state) {
         const view = presentation(state, Date.now(), locale?.language || "en");
         $("sidebar-wallet-amount").textContent = view.koin; $("sidebar-wallet-token").textContent = view.symbol;
         button.dataset.stale = String(view.stale);
         const hint = !state.address ? "Set up wallet" : !view.exact || view.stale ? "Wallet balance unavailable" : null;
-        button.title = [view.exact, hint && (locale?.t(hint) || hint)].filter(Boolean).join("\n");
-        button.setAttribute("aria-label", `${locale?.t("Open wallet") || "Open wallet"}: ${view.koin} ${view.symbol}`);
+        privacy = state.privacy;
+        walletView = { ...view, hint: hint && t(hint) }; repaint();
       } });
     button.onclick = () => root.dispatchEvent(new CustomEvent("kai-core-navigate", { detail: { page: "wallet" } }));
     root.document.addEventListener("visibilitychange", () => controller.setVisible(!root.document.hidden));
     root.addEventListener("kai-credit-identity-changed", () => controller.observe(null));
     root.document.addEventListener("kai:language-changed", controller.repaint);
-    bridge.onClosing?.(() => controller.close()); controller.setVisible(!root.document.hidden); controller.repaint();
+    unsubscribe = root.KaiCredits?.subscribe(state => { creditState = state; repaint(); });
+    bridge.onClosing?.(() => { unsubscribe?.(); root.clearTimeout(creditExpiry); controller.close(); });
+    controller.setVisible(!root.document.hidden); controller.repaint();
     root.KaiSidebarWallet = controller;
   }
   if (typeof module === "object" && module.exports) module.exports = { atoms, koinAmount, usdAmount, presentation, createController };

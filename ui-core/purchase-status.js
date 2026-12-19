@@ -10,6 +10,18 @@
     complete: "Payment checked", stopped: "Payment processing paused", failed: "Payment needs attention",
   };
   const clean = error => String(error?.message || error || "").replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+  const txPattern = /^0x1220[a-f0-9]{64}$/;
+  const height = value => typeof value === "string" && /^(0|[1-9]\d{0,19})$/.test(value) && BigInt(value) < (1n << 64n) ? BigInt(value) : null;
+  function latestCheck(purchase, progress, target, now) {
+    if (!txPattern.test(target || "")) return null;
+    const candidates = [purchase?.confirmation, progress && {
+      txId: progress.txId, state: progress.confirmationState, checkedAt: progress.checkedAt,
+      blockHeight: progress.blockHeight, irreversibleHeight: progress.irreversibleHeight
+    }].filter(c => c?.txId === target && Number.isSafeInteger(c.checkedAt) && c.checkedAt > 0 &&
+      c.checkedAt <= now && ["waiting", "included", "finalized", "reverted"].includes(c.state));
+    candidates.sort((a, b) => b.checkedAt - a.checkedAt);
+    return candidates[0] || null;
+  }
   function presentation(s, now = Date.now()) {
     const p = s.info?.localPurchase, progress = s.progress, pending = p?.state === "pending" || s.result?.state === "pending";
     const unknown = p?.state === "unavailable", reviewing = p?.busy || p?.state === "reviewing";
@@ -34,17 +46,44 @@
     const initialCheck = s.loading && !s.info;
     if (initialCheck && !s.error) { title = "Checking saved purchases"; detail = "Checking for an unfinished payment before starting another purchase."; }
     if (s.offline) { title = "Payment checks paused"; detail = "Local only is on. Choose an online mode to check your saved payment. Its records are kept."; }
+    const trackingPayment = pending || (s.busy && txPattern.test(target || "") && ["awaiting-confirmation", "updating-credits"].includes(progress?.stage));
+    const check = trackingPayment && !p?.cancellation ? latestCheck(p, progress, target, now) : null;
+    const checkAge = check ? now - check.checkedAt : null, recentCheck = checkAge !== null && checkAge <= 35000;
+    const showTracking = trackingPayment && !p?.cancellation && !credited && !needsReview && !unknown && !s.error && !s.offline &&
+      !["confirmation-unavailable", "stopped", "failed", "complete"].includes(progress?.stage) &&
+      !["cancelled"].includes(s.result?.state) && (!s.busy || ["awaiting-confirmation", "updating-credits"].includes(progress?.stage));
+    let tracking = "";
+    if (showTracking && check) {
+      const payment = height(check.blockHeight), confirmed = height(check.irreversibleHeight);
+      const valid = payment !== null && confirmed !== null && payment > 0n;
+      if (check.state === "included" && valid && payment > confirmed) {
+        const left = payment - confirmed;
+        title = "Waiting for payment confirmation";
+        detail = recentCheck
+          ? `Payment found on-chain. ${left} more ${left === 1n ? "block" : "blocks"} to reach finality. KAI checks this transaction automatically.`
+          : `Last check showed ${left} ${left === 1n ? "block" : "blocks"} to finality. KAI is waiting for a fresh check of this transaction.`;
+        tracking = `Payment block ${payment} · irreversible through ${confirmed}`;
+      } else if (check.state === "finalized" && valid && payment <= confirmed) {
+        title = "Adding credits";
+        detail = "Your payment is final. KAI is confirming the credit balance for this same transaction. Do not buy again.";
+        tracking = `Payment block ${payment} · irreversible through ${confirmed}`;
+      } else if (check.state === "waiting") {
+        title = "Waiting for payment confirmation";
+        detail = "KAI is checking automatically for this saved transaction to appear in a block. Do not buy again.";
+      }
+    } else if (showTracking && !check && progress?.stage === "updating-credits") {
+      title = "Waiting for payment confirmation";
+      detail = "KAI is checking the saved transaction automatically before confirming the credit balance.";
+    }
     const terminal = ["complete", "failed", "stopped", "confirmation-unavailable"].includes(progress?.stage);
-    const working = !credited && !s.offline && !s.error && !unknown && !needsReview && !terminal && (initialCheck || s.busy || pending) && (age === null || age < 45000);
-    const txId = progress?.txId || p?.txId || s.result?.purchase?.txId || "";
+    const working = !credited && !s.offline && !s.error && !unknown && !needsReview && !terminal && (initialCheck || s.busy || pending) && (check && showTracking ? recentCheck : age === null || age < 45000);
+    const txId = (p?.cancellation ? progress?.txId : p?.txId) || p?.txId || progress?.txId || s.result?.purchase?.txId || "";
     const elapsed = progress?.startedAt || s.startedAt;
     const seconds = elapsed ? Math.floor(Math.max(0, now - elapsed) / 1000) : null;
     const time = seconds === null || terminal ? "" : `${Math.floor(seconds / 60)}m ${seconds % 60}s elapsed`;
-    const checked = age === null ? "" : `Last update ${Math.floor(age / 1000)}s ago`;
-    const confirmation = p?.confirmation;
-    const heights = confirmation?.blockHeight && confirmation?.irreversibleHeight ? `Payment block ${confirmation.blockHeight} · confirmed through block ${confirmation.irreversibleHeight}` : "";
+    const checked = check && !s.offline && !credited ? `Last successful check ${Math.floor(checkAge / 1000)}s ago` : age === null ? "" : `Last update ${Math.floor(age / 1000)}s ago`;
     return { visible: !!(initialCheck || s.busy || pending || reviewing || unknown || progress || s.error || s.result || s.info?.blocked), title, detail, working, txId,
-      timing: [time, checked, heights].filter(Boolean).join(" · "),
+      timing: [time, checked, tracking].filter(Boolean).join(" · "),
       canBuy: !!s.info && !s.busy && !pending && !reviewing && !unknown && !s.error && !s.offline,
       canRecover: !!p?.recovery && pending && !s.busy && !reviewing && !s.offline,
       buyLabel: s.busy ? "Processing…" : pending || reviewing ? "Purchase in progress" : "Buy credits" };

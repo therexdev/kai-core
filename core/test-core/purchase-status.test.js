@@ -6,6 +6,34 @@ const { purchaseProgress } = require("../../electron/credit-purchase-progress");
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const txId = "0x1220" + "a".repeat(64), oldTx = "0x1220" + "b".repeat(64);
 const progress = (stage, detail = {}) => ({ stage, operationId: "c".repeat(64), startedAt: 100000, updatedAt: 100000, ...detail });
+test("shows verified blocks remaining, last good check and credit posting separately", () => {
+  const info = { localPurchase: { state: "pending", txId, confirmation: {
+    txId, state: "included", blockHeight: "42041095", irreversibleHeight: "42041072", checkedAt: 100000
+  } } };
+  const first = presentation({ info }, 102000);
+  assert.match(first.detail, /23 more blocks/);
+  assert.match(first.timing, /Last successful check 2s ago/);
+  assert.equal(first.canBuy, false);
+  assert.equal(first.txId, txId);
+  const stale = presentation({ info }, 140000);
+  assert.match(stale.detail, /waiting for a fresh check/);
+  assert.equal(stale.working, false);
+  const newest = progress("awaiting-confirmation", { txId, confirmationState: "included", blockHeight: "42041095",
+    irreversibleHeight: "42041094", checkedAt: 104000, updatedAt: 104000 });
+  assert.match(presentation({ info, progress: newest }, 104500).detail, /1 more block to/);
+  const finalized = { ...newest, confirmationState: "finalized", irreversibleHeight: "42041095" };
+  assert.equal(presentation({ info, progress: finalized }, 104500).title, "Adding credits");
+  assert.equal(presentation({ info, progress: finalized, confirmedTxId: txId }, 104500).title, "Credits added");
+  assert.doesNotMatch(presentation({ info, progress: { ...finalized, txId: oldTx } }, 104500).title, /Adding credits/);
+  assert.doesNotMatch(presentation({ info, progress: { ...finalized, confirmationState: "reverted" } }, 104500).title, /Adding credits/);
+  assert.doesNotMatch(presentation({ info, offline: true }, 104500).detail, /blocks/);
+});
+test("only validated confirmation timestamps reach progress events", () => {
+  const observed = progress("awaiting-confirmation", { txId, confirmationState: "included", checkedAt: 99000 });
+  assert.equal(purchaseProgress(observed).checkedAt, 99000);
+  assert.equal(purchaseProgress({ ...observed, checkedAt: 100001 }).checkedAt, undefined);
+  assert.equal(purchaseProgress({ ...observed, confirmationState: "invalid" }).checkedAt, undefined);
+});
 const ready = () => ({ product: "prepaid-usd-v1", activation: "ready", localPurchase: null });
 function fixture() {
   let info = ready(), now = 100000, reads = 0, balances = 0, view;

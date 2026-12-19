@@ -1,4 +1,16 @@
-# KAI Core Beta 0.7.43
+# KAI Core Beta 0.7.45
+
+Credit checkout now shows how many blocks remain before a payment is final and when the last chain check succeeded. Core checks the same transaction automatically, then shows a separate **Adding credits** step. Block progress is not a time guarantee.
+
+The sidebar shows available AI usage credits under the KOIN balance. Both use the existing account data; unavailable credit balances are not shown as zero.
+
+Update through **Settings → Application updates → Download update → Restart and install**. No server or plugin update is required for these display changes.
+
+## Previous release: KAI Core Beta 0.7.44
+
+For Core connected to the compatible credit service, a pack costs 50 KOIN and adds 1,000 AI credits. The top-left wallet card no longer displays an estimated USD value. Existing balances and saved purchases are kept.
+
+## Previous release: KAI Core Beta 0.7.43
 
 Earn now automatically reloads a selected installed model if its local engine exits while the earning worker remains connected. Previously, successful scheduler polling could hide the stopped engine from automatic recovery, leaving the computer unavailable until earning was stopped and started again.
 
